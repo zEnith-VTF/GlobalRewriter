@@ -1,0 +1,499 @@
+"""OpenAI-compatible Chat Completions client with streaming, proxy, and cancellation."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+import urllib.request
+from collections.abc import Callable
+
+import httpx
+
+from global_rewriter.config import ApiConfig
+from global_rewriter.logging_setup import register_secret, sanitize_text
+
+logger = logging.getLogger("global_rewriter.llm")
+
+
+class LLMError(Exception):
+    """Sanitized, user-friendly LLM error guaranteed not to leak secrets."""
+
+    def __init__(self, code: str, user_message: str) -> None:
+        super().__init__(user_message)
+        self.code = code
+        self.user_message = user_message
+
+
+class LLMClient:
+    """Thread-safe OpenAI-compatible HTTP client supporting streaming & sync calls."""
+
+    def __init__(
+        self,
+        api_config: ApiConfig,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._lock = threading.RLock()
+        self._config = api_config
+        self._transport = transport
+        self._client: httpx.Client | None = None
+        self._client_proxy_fp: tuple | None = None
+
+    @staticmethod
+    def _effective_proxy_fingerprint(
+        cfg: ApiConfig,
+        has_custom_transport: bool,
+    ) -> tuple:
+        if has_custom_transport:
+            return ("transport",)
+        if cfg.proxy:
+            return ("explicit", cfg.proxy)
+        try:
+            proxies = urllib.request.getproxies()
+        except Exception:
+            proxies = {}
+        return (
+            "system",
+            proxies.get("http", ""),
+            proxies.get("https", ""),
+            proxies.get("all", ""),
+            proxies.get("no", ""),
+        )
+
+    def _acquire_client(self) -> tuple[ApiConfig, httpx.Client]:
+        old: httpx.Client | None = None
+        with self._lock:
+            cfg = self._config
+            fp = self._effective_proxy_fingerprint(cfg, self._transport is not None)
+            if self._client is None or fp != self._client_proxy_fp:
+                old = self._client
+                if old is not None:
+                    logger.info("Detected proxy configuration change; rebuilding HTTP client")
+                self._client = self._build_client(cfg, self._transport)
+                self._client_proxy_fp = fp
+            client = self._client
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+        return cfg, client
+
+    def _invalidate_client(self, failed_client: httpx.Client) -> None:
+        """Drop a cached client after connection/proxy errors so the next call starts fresh."""
+        to_close: httpx.Client | None = None
+        with self._lock:
+            if self._client is failed_client:
+                to_close = self._client
+                self._client = None
+                self._client_proxy_fp = None
+        if to_close is not None:
+            try:
+                to_close.close()
+            except Exception:
+                pass
+
+    @staticmethod
+    def _build_client(
+        cfg: ApiConfig,
+        transport: httpx.BaseTransport | None = None,
+    ) -> httpx.Client:
+        timeout = httpx.Timeout(
+            timeout=cfg.timeout_seconds,
+            connect=min(10.0, cfg.timeout_seconds),
+            read=cfg.timeout_seconds,
+            write=10.0,
+        )
+        kwargs: dict = {
+            "timeout": timeout,
+            "follow_redirects": True,
+        }
+        if transport is not None:
+            kwargs["transport"] = transport
+        elif cfg.proxy:
+            kwargs["proxy"] = cfg.proxy
+            kwargs["trust_env"] = False
+        else:
+            kwargs["trust_env"] = True
+        return httpx.Client(**kwargs)
+
+    def update_config(self, api_config: ApiConfig) -> None:
+        with self._lock:
+            old = self._client
+            self._config = api_config
+            self._client = None
+            self._client_proxy_fp = None
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            client = self._client
+            self._client = None
+            self._client_proxy_fp = None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    def _endpoint(self, cfg: ApiConfig) -> str:
+        base = cfg.base_url.rstrip("/")
+        if base.endswith("/chat/completions"):
+            return base
+        return f"{base}/chat/completions"
+
+    @staticmethod
+    def _models_endpoint(base_url: str) -> str:
+        base = base_url.rstrip("/")
+        if base.endswith("/chat/completions"):
+            base = base[: -len("/chat/completions")]
+        return f"{base}/models"
+
+    @classmethod
+    def list_models(
+        cls,
+        base_url: str,
+        api_key: str | None,
+        proxy: str = "",
+        timeout_seconds: float = 10.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> list[str]:
+        """Fetch available model IDs from OpenAI-compatible GET /models endpoint."""
+        url = cls._models_endpoint(base_url)
+        headers: dict[str, str] = {"Accept": "application/json"}
+        if api_key and api_key.strip():
+            key = api_key.strip()
+            register_secret(key)
+            headers["Authorization"] = f"Bearer {key}"
+
+        cfg = ApiConfig(base_url=base_url, proxy=proxy, timeout_seconds=timeout_seconds)
+        client = cls._build_client(cfg, transport=transport)
+        try:
+            resp = client.get(url, headers=headers, timeout=timeout_seconds)
+            if resp.status_code >= 400:
+                raise cls._map_http_status(resp.status_code)
+            payload = resp.json()
+            items = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(items, list):
+                return []
+            ids = sorted(
+                {
+                    str(item.get("id", "")).strip()
+                    for item in items
+                    if isinstance(item, dict) and str(item.get("id", "")).strip()
+                }
+            )
+            return ids
+        except Exception as exc:
+            raise cls._map_exception(exc) from None
+        finally:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    @classmethod
+    def test_connection(
+        cls,
+        base_url: str,
+        model: str,
+        api_key: str | None,
+        proxy: str = "",
+        timeout_seconds: float = 12.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> tuple[bool, str]:
+        """Run a minimal Chat Completions ping to verify URL, proxy, key, and model.
+
+        Returns (ok, friendly_chinese_status_message).
+        """
+        cfg = ApiConfig(
+            base_url=base_url.strip().rstrip("/"),
+            model=model.strip(),
+            temperature=0.0,
+            timeout_seconds=timeout_seconds,
+            proxy=proxy.strip(),
+        )
+        temp_client = cls(cfg, transport=transport)
+        t0 = time.perf_counter()
+        try:
+            temp_client.complete_once(
+                system_prompt="Reply with OK.",
+                user_text="ping",
+                api_key=api_key,
+                mode_tag="settings:test",
+            )
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            return True, f"连接成功！模型 {cfg.model} 可用，耗时 {elapsed_ms} ms。"
+        except LLMError as exc:
+            return False, exc.user_message
+        finally:
+            temp_client.close()
+
+    @staticmethod
+    def _build_headers(api_key: str) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream, application/json",
+        }
+
+    @staticmethod
+    def _map_http_status(status_code: int) -> LLMError:
+        if status_code in (401, 403):
+            return LLMError(
+                "auth",
+                f"API 认证失败 ({status_code})，请检查 API Key 或权限。",
+            )
+        if status_code == 404:
+            return LLMError(
+                "not_found",
+                "API 地址或模型不存在 (404)，请检查 config.toml 中的 base_url 和 model。",
+            )
+        if status_code == 429:
+            return LLMError(
+                "rate_limit",
+                "API 请求过于频繁或额度不足 (429)，请稍后再试。",
+            )
+        if 500 <= status_code < 600:
+            return LLMError(
+                "server_error",
+                f"模型服务端错误 ({status_code})，请稍后重试。",
+            )
+        return LLMError("api_error", f"API 请求失败 (HTTP {status_code})。")
+
+    @staticmethod
+    def _map_exception(exc: Exception) -> LLMError:
+        if isinstance(exc, LLMError):
+            return exc
+        if isinstance(exc, httpx.TimeoutException):
+            return LLMError("timeout", "请求超时，请检查网络或代理设置。")
+        if isinstance(exc, httpx.ProxyError):
+            return LLMError("proxy", "代理连接失败，请检查 config.toml 中的 proxy 配置。")
+        if isinstance(exc, httpx.ConnectError):
+            return LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+        if isinstance(exc, httpx.HTTPError):
+            return LLMError("network", "网络请求异常，请检查网络连接。")
+        return LLMError("unknown", f"请求异常：{sanitize_text(type(exc).__name__)}")
+
+    @staticmethod
+    def _clean_output(text: str) -> str:
+        # Preserve internal line breaks; strip outer whitespace/newlines added by LLM.
+        return text.strip("\r\n ")
+
+    def complete_once(
+        self,
+        system_prompt: str,
+        user_text: str,
+        api_key: str | None,
+        mode_tag: str = "hotkey",
+    ) -> str:
+        """Non-streaming completion for hotkey direct replacement (respects timeout_seconds)."""
+        if not api_key or not api_key.strip():
+            raise LLMError(
+                "missing_key",
+                "尚未配置 API Key，请右键托盘图标选择「设置 API Key」或配置环境变量 REWRITER_API_KEY。",
+            )
+        key = api_key.strip()
+        register_secret(key)
+
+        t0 = time.perf_counter()
+        for attempt in range(2):
+            cfg, client = self._acquire_client()
+            payload = {
+                "model": cfg.model,
+                "temperature": cfg.temperature,
+                "stream": False,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_text},
+                ],
+            }
+            try:
+                resp = client.post(
+                    self._endpoint(cfg),
+                    headers=self._build_headers(key),
+                    json=payload,
+                    timeout=cfg.timeout_seconds,
+                )
+                if resp.status_code >= 400:
+                    err = self._map_http_status(resp.status_code)
+                    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                    logger.warning(
+                        "LLM request failed: mode=%s chars_in=%d status=%d elapsed_ms=%d",
+                        mode_tag,
+                        len(user_text),
+                        resp.status_code,
+                        elapsed_ms,
+                    )
+                    raise err
+
+                data = resp.json()
+                choices = data.get("choices") or []
+                if not choices:
+                    raise LLMError("empty_response", "模型未返回有效内容。")
+                msg = choices[0].get("message") or {}
+                content = msg.get("content") or ""
+                cleaned = self._clean_output(content)
+                if not cleaned:
+                    raise LLMError("empty_response", "模型返回内容为空。")
+
+                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                logger.info(
+                    "LLM complete_once ok: mode=%s chars_in=%d chars_out=%d elapsed_ms=%d",
+                    mode_tag,
+                    len(user_text),
+                    len(cleaned),
+                    elapsed_ms,
+                )
+                return cleaned
+            except httpx.RemoteProtocolError:
+                self._invalidate_client(client)
+                if attempt == 0:
+                    logger.info("Reset stale keep-alive connection and retrying once")
+                    continue
+                err = self._map_exception(httpx.ConnectError("stale connection"))
+                raise err from None
+            except Exception as exc:
+                if isinstance(exc, (httpx.ConnectError, httpx.ProxyError, httpx.TimeoutException)):
+                    self._invalidate_client(client)
+                err = self._map_exception(exc)
+                if not isinstance(exc, LLMError):
+                    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                    logger.warning(
+                        "LLM exception: mode=%s chars_in=%d code=%s elapsed_ms=%d",
+                        mode_tag,
+                        len(user_text),
+                        err.code,
+                        elapsed_ms,
+                    )
+                raise err from None
+        raise LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+
+    def stream_completion(
+        self,
+        system_prompt: str,
+        user_text: str,
+        api_key: str | None,
+        on_chunk: Callable[[str], None],
+        cancel_event: threading.Event | None = None,
+        mode_tag: str = "popup",
+    ) -> str:
+        """Stream SSE chunks from Chat Completions API. Supports immediate cancellation."""
+        if not api_key or not api_key.strip():
+            raise LLMError(
+                "missing_key",
+                "尚未配置 API Key，请点击下方按钮或托盘菜单「设置 API Key」。",
+            )
+        key = api_key.strip()
+        register_secret(key)
+
+        t0 = time.perf_counter()
+        for attempt in range(2):
+            cfg, client = self._acquire_client()
+            payload = {
+                "model": cfg.model,
+                "temperature": cfg.temperature,
+                "stream": True,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_text},
+                ],
+            }
+            chunks: list[str] = []
+            try:
+                with client.stream(
+                    "POST",
+                    self._endpoint(cfg),
+                    headers=self._build_headers(key),
+                    json=payload,
+                ) as resp:
+                    if resp.status_code >= 400:
+                        err = self._map_http_status(resp.status_code)
+                        elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                        logger.warning(
+                            "LLM stream failed: mode=%s chars_in=%d status=%d elapsed_ms=%d",
+                            mode_tag,
+                            len(user_text),
+                            resp.status_code,
+                            elapsed_ms,
+                        )
+                        raise err
+
+                    content_type = resp.headers.get("content-type", "").lower()
+                    if "application/json" in content_type and "text/event-stream" not in content_type:
+                        body = resp.read()
+                        data = json.loads(body.decode("utf-8"))
+                        choices = data.get("choices") or []
+                        text = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+                        cleaned = self._clean_output(text)
+                        if cleaned:
+                            chunks.append(cleaned)
+                            on_chunk(cleaned)
+                    else:
+                        for raw_line in resp.iter_lines():
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise LLMError("cancelled", "已取消生成。")
+                            line = raw_line.strip()
+                            if not line or line.startswith(":"):
+                                continue
+                            if not line.startswith("data:"):
+                                continue
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                event = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+                            choices = event.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta") or {}
+                            piece = delta.get("content")
+                            if isinstance(piece, str) and piece:
+                                chunks.append(piece)
+                                on_chunk(piece)
+
+                if cancel_event is not None and cancel_event.is_set():
+                    raise LLMError("cancelled", "已取消生成。")
+
+                full_text = self._clean_output("".join(chunks))
+                if not full_text:
+                    raise LLMError("empty_response", "模型返回内容为空。")
+
+                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                logger.info(
+                    "LLM stream ok: mode=%s chars_in=%d chars_out=%d elapsed_ms=%d",
+                    mode_tag,
+                    len(user_text),
+                    len(full_text),
+                    elapsed_ms,
+                )
+                return full_text
+            except httpx.RemoteProtocolError:
+                self._invalidate_client(client)
+                if attempt == 0 and not chunks:
+                    logger.info("Reset stale keep-alive stream connection and retrying once")
+                    continue
+                err = self._map_exception(httpx.ConnectError("stale stream connection"))
+                raise err from None
+            except Exception as exc:
+                if isinstance(exc, (httpx.ConnectError, httpx.ProxyError, httpx.TimeoutException)):
+                    self._invalidate_client(client)
+                err = self._map_exception(exc)
+                if err.code != "cancelled" and not isinstance(exc, LLMError):
+                    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                    logger.warning(
+                        "LLM stream exception: mode=%s chars_in=%d code=%s elapsed_ms=%d",
+                        mode_tag,
+                        len(user_text),
+                        err.code,
+                        elapsed_ms,
+                    )
+                raise err from None
+        raise LLMError("network", "网络连接失败，无法连接到 API 服务器。")

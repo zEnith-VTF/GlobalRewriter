@@ -1,0 +1,24 @@
+# Python / Packaging
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+
+# Local user runtime files & secrets
+.env
+config.toml
+state.json
+dict_cache.json
+vocabulary.json
+*.log
+
+# Local IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

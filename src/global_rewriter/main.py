@@ -1,0 +1,102 @@
+"""Application bootstrap: Per-Monitor DPI v2, single-instance mutex, Qt event loop."""
+
+from __future__ import annotations
+
+import ctypes
+import gc
+import logging
+import os
+import signal
+import sys
+from ctypes import wintypes
+
+from global_rewriter import APP_NAME
+from global_rewriter.logging_setup import init_logging
+from global_rewriter.win32_dpi import enable_per_monitor_dpi_v2
+
+ERROR_ALREADY_EXISTS = 183
+MUTEX_NAME = "Local\\GlobalRewriter_SingleInstance_Mutex"
+
+kernel32 = ctypes.windll.kernel32
+kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+kernel32.CreateMutexW.restype = ctypes.c_void_p
+kernel32.GetLastError.argtypes = []
+kernel32.GetLastError.restype = wintypes.DWORD
+kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+kernel32.CloseHandle.restype = wintypes.BOOL
+
+
+def _acquire_single_instance_mutex():
+    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    if not handle:
+        return None, False
+    already_exists = int(kernel32.GetLastError()) == ERROR_ALREADY_EXISTS
+    return handle, already_exists
+
+
+def main() -> int:
+    # 1. Per-Monitor DPI v2 must be configured before QApplication is created.
+    enable_per_monitor_dpi_v2()
+
+    # 2. Prevent duplicate tray instances and conflicting hooks.
+    mutex_handle, already_exists = _acquire_single_instance_mutex()
+    if already_exists:
+        if mutex_handle:
+            kernel32.CloseHandle(mutex_handle)
+        return 0
+
+    log_path = init_logging()
+    logger = logging.getLogger("global_rewriter.main")
+    logger.info("Starting %s (log=%s)", APP_NAME, log_path)
+
+    # Use Qt5's built-in FreeType font engine on Windows for smooth, non-jagged CJK & IPA text.
+    os.environ.setdefault("QT_QPA_PLATFORM", "windows:fontengine=freetype")
+
+    from PyQt5.QtCore import Qt, QTimer
+    from PyQt5.QtGui import QFont
+    from PyQt5.QtWidgets import QApplication
+
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+
+    from global_rewriter.ui.icons import build_tray_icon
+
+    app = QApplication(sys.argv)
+    base_font = QFont("Microsoft YaHei UI", 10)
+    base_font.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
+    base_font.setHintingPreference(QFont.PreferNoHinting)
+    app.setFont(base_font)
+    app.setApplicationName(APP_NAME)
+    app.setWindowIcon(build_tray_icon("idle"))
+    app.setQuitOnLastWindowClosed(False)
+
+    from global_rewriter.controller import AppController
+
+    controller = AppController()
+    app.aboutToQuit.connect(controller.shutdown)
+    gc.collect()
+
+    # Allow graceful Ctrl+C / SIGTERM termination when launched from terminal or test harness.
+    def _handle_sig(*_args) -> None:
+        QTimer.singleShot(0, controller.shutdown_and_quit)
+
+    try:
+        signal.signal(signal.SIGINT, _handle_sig)
+        signal.signal(signal.SIGTERM, _handle_sig)
+    except Exception:
+        pass
+
+    exit_code = 0
+    try:
+        exit_code = app.exec_()
+    finally:
+        if mutex_handle:
+            kernel32.CloseHandle(mutex_handle)
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

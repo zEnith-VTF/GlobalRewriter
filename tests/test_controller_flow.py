@@ -1,0 +1,578 @@
+"""End-to-end mocked tests for controller flows: busy lock, offline rollback, undo, read-only popup."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import httpx
+import pytest
+from PyQt5.QtWidgets import QApplication
+
+from global_rewriter.config import ApiConfig
+from global_rewriter.controller import (
+    AppController,
+    SelectionContext,
+    UndoRecord,
+    compute_selection_anchor,
+    should_auto_open_translate,
+    validate_selection_text,
+)
+from global_rewriter.llm_client import LLMClient
+from global_rewriter.secrets_store import mask_api_key
+from global_rewriter.win32_input import SelectionGestureEvent
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance() or QApplication([])
+    yield app
+
+
+def test_validate_selection_text_bounds() -> None:
+    assert validate_selection_text(None, 5000) is None
+    assert validate_selection_text("", 5000) is None
+    assert validate_selection_text("   \r\n\t ", 5000) is None
+    assert validate_selection_text("a" * 5000, 5000) == "a" * 5000
+    assert validate_selection_text("a" * 5001, 5000) is None
+
+
+def test_mask_api_key() -> None:
+    assert mask_api_key(None) == "未配置"
+    assert mask_api_key("short") == "•••••"
+    assert mask_api_key("sk-1234567890abcd") == "sk-1••••••••abcd"
+
+
+def test_compute_selection_anchor_uia_and_drag_directions() -> None:
+    ev = SelectionGestureEvent(phys_x=400, phys_y=200, gesture="drag", alt_held=False, down_phys_x=200, down_phys_y=200)
+    # 1. UIA bounding rectangle aligns right edge & text bottom (with top preserved for edge flip)
+    assert compute_selection_anchor((180, 190, 520, 214), ev) == (520, 214, 180, 190)
+
+    # 2. Fallback single-line drag right -> left STILL anchors to right side & text bottom!
+    rtl = SelectionGestureEvent(phys_x=200, phys_y=204, gesture="drag", alt_held=False, down_phys_x=500, down_phys_y=200)
+    assert compute_selection_anchor(None, rtl) == (500, 212, 200, 192)
+
+    # 3. Fallback multi-line drag top -> bottom anchors to bottom end
+    ml_down = SelectionGestureEvent(phys_x=350, phys_y=320, gesture="drag", alt_held=False, down_phys_x=200, down_phys_y=200)
+    assert compute_selection_anchor(None, ml_down) == (350, 330, None, 310)
+
+    # 4. Fallback multi-line drag bottom -> top anchors to lower line (down pos)
+    ml_up = SelectionGestureEvent(phys_x=200, phys_y=200, gesture="drag", alt_held=False, down_phys_x=380, down_phys_y=320)
+    assert compute_selection_anchor(None, ml_up) == (380, 330, None, 310)
+
+    # 5. Fallback double-click offsets tightly right and below baseline
+    dbl = SelectionGestureEvent(phys_x=300, phys_y=250, gesture="double_click", alt_held=False, down_phys_x=300, down_phys_y=250)
+    assert compute_selection_anchor(None, dbl) == (304, 260, None, 240)
+
+
+def test_selecting_second_paragraph_while_popup_open_closes_popup_and_shows_new_icon(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    sse = (
+        'data: {"choices":[{"delta":{"content":"First translation"}}]}\n\n'
+        "data: [DONE]\n\n"
+    ).encode("utf-8")
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+
+    llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler))
+    mock_cb = MagicMock()
+    mock_uia = MagicMock()
+    from global_rewriter.uia_helper import SelectionProbe
+
+    mock_uia.probe_selection.return_value = SelectionProbe(
+        text="第二段新选中的中文句子",
+        source_hwnd=200,
+        root_hwnd=200,
+        process_name="chrome.exe",
+        pid=999999,
+        is_password=False,
+        is_editable=False,
+        via_uia=True,
+        selection_rect=(120, 300, 420, 322),
+    )
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.is_point_on_non_text_surface", lambda x, y: False)
+
+    ctrl = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=llm,
+        clipboard=mock_cb,
+        uia_worker=mock_uia,
+        start_hooks=False,
+    )
+    try:
+        # 1. Open translation popup for first selection
+        ctrl._active_selection = SelectionContext(
+            text="第一段文字",
+            source_hwnd=100,
+            root_hwnd=100,
+            process_name="chrome.exe",
+            is_editable=False,
+            cursor_phys_x=300,
+            cursor_phys_y=200,
+            anchor_right_x=300,
+            anchor_bottom_y=212,
+        )
+        ctrl._on_floating_icon_clicked()
+        qapp.processEvents()
+        assert ctrl._popup.isVisible() is True
+        assert ctrl._hooks.popup_visible is True
+
+        # 2. User clicks outside popup and drags a second paragraph!
+        ctrl._on_popup_outside_click_main()
+        assert ctrl._popup.isVisible() is False
+        assert ctrl._hooks.popup_visible is False
+
+        ev2 = SelectionGestureEvent(
+            phys_x=420, phys_y=311, gesture="drag", alt_held=False, down_phys_x=120, down_phys_y=311
+        )
+        ctrl._on_selection_gesture_main(ev2)
+        ctrl._dispatch_selection_probe()
+
+        deadline = time.perf_counter() + 2.0
+        while not ctrl._floating_icon.isVisible() and time.perf_counter() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+
+        assert ctrl._floating_icon.isVisible() is True
+        assert ctrl._hooks.icon_visible is True
+        assert ctrl._active_selection is not None
+        assert ctrl._active_selection.text == "第二段新选中的中文句子"
+    finally:
+        ctrl.shutdown()
+
+
+def test_hotkey_offline_failure_does_not_touch_original_text(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    def offline_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("network down")
+
+    llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(offline_handler))
+    mock_cb = MagicMock()
+    mock_cb.copy_selection.return_value = ("这个功能我明天再看一下", MagicMock())
+    mock_uia = MagicMock()
+    mock_uia.is_password_focused.return_value = False
+
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
+    monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
+
+    ctrl = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=llm,
+        clipboard=mock_cb,
+        uia_worker=mock_uia,
+        start_hooks=False,
+    )
+    notifications: list[tuple[str, str, bool]] = []
+    ctrl._tray.notify = lambda title, msg, is_error=False: notifications.append((title, msg, is_error))
+
+    try:
+        ctrl._run_hotkey_rewrite_sync("idiomatic")
+        qapp.processEvents()
+
+        # Original text must NEVER be touched on network error!
+        mock_cb.paste_and_restore.assert_not_called()
+        assert ctrl._last_undo is None
+        assert any(is_err and "网络" in msg for _, msg, is_err in notifications)
+    finally:
+        ctrl.shutdown()
+
+
+def test_hotkey_success_saves_undo_and_undo_restores_original(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "I'll take another look at this tomorrow."}}]},
+        )
+
+    llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(ok_handler))
+    mock_cb = MagicMock()
+    mock_cb.copy_selection.return_value = ("这个功能我明天再看一下", MagicMock())
+    mock_uia = MagicMock()
+    mock_uia.is_password_focused.return_value = False
+    mock_uia.has_active_uia_selection.return_value = False
+    mock_uia.try_select_preceding_text.return_value = True
+
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
+    monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
+    monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 12345)
+
+    ctrl = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=llm,
+        clipboard=mock_cb,
+        uia_worker=mock_uia,
+        start_hooks=False,
+    )
+    try:
+        ctrl._run_hotkey_rewrite_sync("idiomatic")
+        assert mock_cb.paste_and_restore.call_count == 1
+        assert mock_cb.paste_and_restore.call_args[0][0] == "I'll take another look at this tomorrow."
+        assert isinstance(ctrl._last_undo, UndoRecord)
+        assert ctrl._last_undo.original_text == "这个功能我明天再看一下"
+
+        # Now invoke Undo (Ctrl+Alt+Z): should select preceding replaced text & restore original!
+        ctrl._run_undo_sync()
+        mock_uia.try_select_preceding_text.assert_called_once_with(
+            "I'll take another look at this tomorrow."
+        )
+        assert mock_cb.paste_and_restore.call_count == 2
+        assert mock_cb.paste_and_restore.call_args[0][0] == "这个功能我明天再看一下"
+        assert ctrl._last_undo is None
+    finally:
+        ctrl.shutdown()
+
+
+def test_hotkey_busy_lock_ignores_concurrent_presses(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    gate = threading.Event()
+    started = threading.Event()
+
+    def slow_handler(request: httpx.Request) -> httpx.Response:
+        started.set()
+        gate.wait(timeout=2.0)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Done."}}]})
+
+    llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(slow_handler))
+    mock_cb = MagicMock()
+    mock_cb.copy_selection.return_value = ("你好", MagicMock())
+    mock_uia = MagicMock()
+    mock_uia.is_password_focused.return_value = False
+
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
+    monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
+    monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 12345)
+
+    ctrl = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=llm,
+        clipboard=mock_cb,
+        uia_worker=mock_uia,
+        start_hooks=False,
+    )
+    try:
+        assert ctrl.trigger_hotkey_rewrite_async("idiomatic") is True
+        assert started.wait(timeout=1.5)
+        # Second trigger while first is in flight MUST be ignored!
+        assert ctrl.trigger_hotkey_rewrite_async("formal") is False
+        gate.set()
+        # Wait for lock release
+        deadline = time.perf_counter() + 2.0
+        while ctrl._hotkey_lock.locked() and time.perf_counter() < deadline:
+            time.sleep(0.02)
+        assert not ctrl._hotkey_lock.locked()
+    finally:
+        gate.set()
+        ctrl.shutdown()
+
+
+def test_popup_readonly_disables_replace_but_keeps_copy_enabled(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    sse = (
+        'data: {"choices":[{"delta":{"content":"Translated text"}}]}\n\n'
+        "data: [DONE]\n\n"
+    ).encode("utf-8")
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+
+    llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler))
+    mock_cb = MagicMock()
+    mock_uia = MagicMock()
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+
+    ctrl = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=llm,
+        clipboard=mock_cb,
+        uia_worker=mock_uia,
+        start_hooks=False,
+    )
+    try:
+        ctrl._active_selection = SelectionContext(
+            text="只读网页上的一段中文",
+            source_hwnd=100,
+            root_hwnd=100,
+            process_name="chrome.exe",
+            is_editable=False,
+            cursor_phys_x=300,
+            cursor_phys_y=300,
+        )
+        ctrl._on_floating_icon_clicked()
+
+        # Process Qt events until streaming finishes
+        deadline = time.perf_counter() + 2.0
+        while ctrl._popup._is_streaming and time.perf_counter() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+
+        assert ctrl._popup._output_view.toPlainText() == "Translated text"
+        assert ctrl._popup._replace_btn.isEnabled() is False
+        assert ctrl._popup._copy_btn.isEnabled() is True
+
+        # Clicking Copy writes to clipboard WITHOUT excluding from history
+        ctrl._popup._on_copy_clicked()
+        mock_cb.write_text.assert_called_once_with("Translated text", exclude_from_history=False)
+    finally:
+        ctrl.shutdown()
+
+
+def test_webpage_double_click_auto_translate_rules_and_flow(
+    qapp, tmp_path: Path, monkeypatch
+) -> None:
+    browsers = frozenset({"chrome.exe", "msedge.exe"})
+
+    def make_ctx(proc="chrome.exe", editable=False, gesture="double_click", text="era "):
+        return SelectionContext(
+            text=text,
+            source_hwnd=10,
+            root_hwnd=10,
+            process_name=proc,
+            is_editable=editable,
+            cursor_phys_x=300,
+            cursor_phys_y=200,
+            anchor_right_x=330,
+            anchor_bottom_y=215,
+            anchor_left_x=290,
+            anchor_top_y=195,
+            gesture=gesture,
+        )
+
+    assert should_auto_open_translate(make_ctx(), True, browsers) is True
+    assert should_auto_open_translate(make_ctx(), False, browsers) is False
+    assert should_auto_open_translate(make_ctx(editable=True), True, browsers) is False
+    assert should_auto_open_translate(make_ctx(gesture="drag"), True, browsers) is False
+    assert should_auto_open_translate(make_ctx(proc="notepad.exe"), True, browsers) is False
+
+    captured_prompts: list[str] = []
+    sse = (
+        'data: {"choices":[{"delta":{"content":"era   英 /ˈɪərə/\\nn. 时代；年代；纪元"}}]}\n\n'
+        "data: [DONE]\n\n"
+    ).encode("utf-8")
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        body = json.loads(request.content.decode("utf-8"))
+        captured_prompts.append(body["messages"][0]["content"])
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+
+    llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler))
+    mock_cb = MagicMock()
+    mock_uia = MagicMock()
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+
+    ctrl = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=llm,
+        clipboard=mock_cb,
+        uia_worker=mock_uia,
+        start_hooks=False,
+    )
+    try:
+        # User normally prefers 'write' tab — webpage double-click should open 'translate'
+        # directly WITHOUT overwriting their saved last_tab!
+        ctrl._state.last_tab = "write"
+        ctrl._popup.set_active_tab("write", trigger=False)
+
+        ctrl._probe_seq = 5
+        ctrl._on_probe_ready_main(5, make_ctx())
+
+        deadline = time.perf_counter() + 2.0
+        while ctrl._popup._is_streaming and time.perf_counter() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+
+        assert ctrl._floating_icon.isVisible() is False
+        assert ctrl._popup.isVisible() is True
+        assert ctrl._popup.active_tab == "translate"
+        assert ctrl._state.last_tab == "write"
+        assert "时代" in ctrl._popup._output_view.toPlainText()
+        assert captured_prompts and captured_prompts[0] == ctrl._config.prompts.word_lookup
+    finally:
+        ctrl.shutdown()
+
+
+def test_format_output_html_escaping_and_hierarchy() -> None:
+    from global_rewriter.ui.popup_window import format_output_html
+
+    # Regular text escapes HTML safely and preserves line breaks
+    plain_html = format_output_html("Use <T> & > 0\nLine 2", is_word_lookup=False)
+    assert "&lt;T&gt; &amp; &gt; 0<br/>Line 2" in plain_html
+    assert "font-size: 15px" in plain_html
+
+    # Dictionary card highlights headword (20px) and core POS definition (17px)
+    dict_html = format_output_html(
+        "entire   英 /ɪnˈtaɪə(r)/\nadj. 全部的；整个的\n例：She spent the entire day reading.\n她花了一整天读书。",
+        is_word_lookup=True,
+    )
+    assert "font-size: 20px" in dict_html
+    assert "font-size: 17px" in dict_html
+    assert "#6EA1FF" in dict_html
+    assert "全部的；整个的" in dict_html
+    assert "She spent the entire day reading." in dict_html
+
+
+def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeypatch) -> None:
+    """Second word lookup hits persistent dict_cache.json with 0 LLM requests, and star persists."""
+    llm_calls = {"count": 0}
+    sse = (
+        'data: {"choices":[{"delta":{"content":"serendipity  英 /ˌserənˈdɪpəti/\\nn. 机缘巧合"}}]}\n\n'
+        "data: [DONE]\n\n"
+    ).encode("utf-8")
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        llm_calls["count"] += 1
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+
+    def make_ctx() -> SelectionContext:
+        return SelectionContext(
+            text="serendipity",
+            source_hwnd=100,
+            root_hwnd=100,
+            process_name="msedge.exe",
+            is_editable=False,
+            cursor_phys_x=300,
+            cursor_phys_y=200,
+            anchor_right_x=360,
+            anchor_bottom_y=215,
+            anchor_left_x=290,
+            anchor_top_y=195,
+            gesture="double_click",
+        )
+
+    # First session: calls LLM and writes persistent dict_cache.json
+    ctrl1 = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler)),
+        clipboard=MagicMock(),
+        uia_worker=MagicMock(),
+        start_hooks=False,
+    )
+    try:
+        ctrl1._probe_seq = 1
+        ctrl1._on_probe_ready_main(1, make_ctx())
+        deadline = time.perf_counter() + 2.0
+        while ctrl1._popup._is_streaming and time.perf_counter() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+
+        assert llm_calls["count"] == 1
+        assert "机缘巧合" in ctrl1._popup._output_view.toPlainText()
+
+        # Star the word in popup via real button handler
+        ctrl1._popup._on_star_clicked()
+        qapp.processEvents()
+        assert ctrl1._dict_store.is_favorite("serendipity") is True
+        assert ctrl1._popup._is_favorite is True
+    finally:
+        ctrl1.shutdown()
+
+    # Second session (fresh AppController): 0 LLM calls, instant cache hit + star restored!
+    ctrl2 = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler)),
+        clipboard=MagicMock(),
+        uia_worker=MagicMock(),
+        start_hooks=False,
+    )
+    try:
+        ctrl2._probe_seq = 2
+        ctrl2._on_probe_ready_main(2, make_ctx())
+        qapp.processEvents()
+
+        assert llm_calls["count"] == 1  # ZERO additional API requests!
+        assert "机缘巧合" in ctrl2._popup._output_view.toPlainText()
+        assert "本地缓存" in ctrl2._popup._status_label.text()
+        assert ctrl2._popup._is_favorite is True
+    finally:
+        ctrl2.shutdown()
+
+
+def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path, monkeypatch) -> None:
+    """Custom instruction reaches LLM; Diff view highlights HTML while Copy uses clean plain text."""
+    captured_sys: list[str] = []
+    sse = (
+        'data: {"choices":[{"delta":{"content":"This feature takes two days."}}]}\n\n'
+        "data: [DONE]\n\n"
+    ).encode("utf-8")
+
+    def stream_handler(request: httpx.Request) -> httpx.Response:
+        import json
+
+        body = json.loads(request.content.decode("utf-8"))
+        captured_sys.append(body["messages"][0]["content"])
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    mock_cb = MagicMock()
+
+    ctrl = AppController(
+        config_path=tmp_path / "config.toml",
+        state_path=tmp_path / "state.json",
+        llm_client=LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler)),
+        clipboard=mock_cb,
+        uia_worker=MagicMock(),
+        start_hooks=False,
+    )
+    try:
+        ctrl._active_selection = SelectionContext(
+            text="I think this feature takes two days.",
+            source_hwnd=200,
+            root_hwnd=200,
+            process_name="notepad.exe",
+            is_editable=True,
+            cursor_phys_x=300,
+            cursor_phys_y=200,
+        )
+        ctrl._popup.open_for_selection("I think this feature takes two days.", True, 300, 200)
+        ctrl._popup.set_active_tab("write", trigger=False)
+        ctrl._popup._custom_instruction_edit.setText("缩短为一句更直接的英文")
+        ctrl._popup._on_custom_instruction_submit()
+
+        deadline = time.perf_counter() + 2.0
+        while ctrl._popup._is_streaming and time.perf_counter() < deadline:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+
+        assert captured_sys and "缩短为一句更直接的英文" in captured_sys[0]
+
+        # Enable Diff toggle -> rendered HTML contains line-through diff spans
+        ctrl._popup._diff_btn.setChecked(True)
+        qapp.processEvents()
+        assert "line-through" in ctrl._popup._output_view.toHtml()
+
+        # Copy still emits clean plain revised text without diff deletions!
+        copied: list[str] = []
+        ctrl._popup.copy_requested.connect(copied.append)
+        ctrl._popup._on_copy_clicked()
+        assert copied == ["This feature takes two days."]
+    finally:
+        ctrl.shutdown()

@@ -1,0 +1,101 @@
+# GlobalRewriter 配置文件
+# 首次运行会自动复制到 %APPDATA%\GlobalRewriter\config.toml
+# 注意：请勿在此文件中填写明文 api_key！
+# 请通过环境变量 REWRITER_API_KEY 或托盘菜单「设置 API Key」保存到 Windows 凭据管理器。
+
+[api]
+base_url = "https://api.openai.com/v1"
+model = "gpt-4o-mini"
+temperature = 0.3
+timeout_seconds = 20
+# HTTP 代理，例如 "http://127.0.0.1:10808"；留空则跟随系统代理或走直连（全局 TUN 时可留空）
+proxy = ""
+
+[floating_icon]
+enabled = true
+alt_only = false
+double_click_auto_translate = true
+trigger_delay_ms = 150
+auto_hide_ms = 3000
+max_selection_chars = 5000
+# 网页只读区域双击自动弹出翻译的浏览器进程名（小写）
+double_click_translate_processes = [
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "opera.exe",
+    "vivaldi.exe",
+    "arc.exe",
+]
+# 忽略触发划词浮标的程序进程名（小写，例如游戏、UE 视口或全屏创意软件）
+blacklist_processes = [
+    "eldenring.exe",
+    "cs2.exe",
+    "valorant-win64-shipping.exe",
+    "genshinimpact.exe",
+]
+# 仅禁用剪贴板回退（避免向终端发送 Ctrl+C 触发 SIGINT）；若 UIA 支持获取选区仍正常触发
+no_clipboard_fallback_processes = [
+    "windowsterminal.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "conhost.exe",
+    "explorer.exe",
+]
+
+[hotkeys]
+# 支持组合修饰键：Ctrl / Alt / Shift / Win，例如 "Ctrl+Alt+E"
+idiomatic = "Ctrl+Alt+E"
+formal = "Ctrl+Alt+F"
+polish = "Ctrl+Alt+G"
+undo = "Ctrl+Alt+Z"
+
+[translation]
+target_languages = [
+    "自动 (中↔英)",
+    "English",
+    "简体中文",
+    "繁體中文",
+    "日本語",
+    "한국어",
+    "Français",
+    "Deutsch",
+    "Español",
+]
+
+[prompts]
+# 快捷键：地道英文（默认） & 写作标签「地道」(中→英)
+idiomatic = """You are a native English writer. Rewrite the user's text (usually Chinese, sometimes mixed with English) into natural, idiomatic English that a fluent native speaker would actually write. Do not translate word for word; restructure sentences when needed. Keep the original meaning, tone and level of formality. Keep technical terms, code, names, URLs, @mentions, emoji and line breaks unchanged. Output only the rewritten English text, with no quotes, explanations or prefixes."""
+
+# 快捷键：正式英文 & 写作标签「正式」(中→英)
+formal = """You are a native English writer. Rewrite the user's text (usually Chinese, sometimes mixed with English) into natural, idiomatic English that a fluent native speaker would actually write. Do not translate word for word; restructure sentences when needed. Use a clear, polite, professional tone suitable for email or work communication. Keep technical terms, code, names, URLs, @mentions, emoji and line breaks unchanged. Output only the rewritten English text, with no quotes, explanations or prefixes."""
+
+# 快捷键：润色英文 & 写作标签「地道」(英→英)
+polish = """Polish the user's English text so it reads naturally and idiomatically, fixing grammar and awkward phrasing. Keep the meaning, tone and formatting. Output only the revised text."""
+
+# 写作标签「随意」(中→英 或 英→英)
+casual = """You are a native English writer. Rewrite or polish the user's text (if Chinese or mixed, convert to English first) into casual, relaxed, natural everyday English as a native speaker would message a friend or close colleague. Keep the original meaning, technical terms, code, names, URLs, @mentions, emoji and line breaks unchanged. Output only the revised English text, with no quotes, explanations or prefixes."""
+
+# 写作标签「正式」(英→英)
+formal_en = """Rewrite the user's English text in a clear, polite, professional tone suitable for email or work communication while fixing grammar and awkward phrasing. Keep the original meaning, technical terms, code, names, URLs, @mentions, emoji and line breaks unchanged. Output only the revised English text, with no quotes, explanations or prefixes."""
+
+# 写作标签「只修语法」(英→英)
+grammar_en = """Fix only grammar, spelling, punctuation, and clear phrasing errors in the user's English text. Make minimal edits and preserve the original wording, tone, technical terms, code, names, URLs, @mentions, emoji and line breaks. Output only the corrected English text, with no quotes, explanations or prefixes."""
+
+# 写作标签「只修语法」(中→英)
+grammar_zh = """Translate the user's Chinese (or mixed) text into accurate, grammatically clean English with minimal stylistic embellishment. Keep technical terms, code, names, URLs, @mentions, emoji and line breaks unchanged. Output only the English text, with no quotes, explanations or prefixes."""
+
+# 翻译标签模板（{target_lang} 会被替换为目标语言）
+translate = """You are a professional translator. Translate the user's text accurately and naturally into {target_lang}. Keep technical terms, code, names, URLs, @mentions, emoji and line breaks unchanged. Output only the translated text, with no quotes, explanations or prefixes."""
+
+# 网页双击单个英文单词时的简明英汉词典模板
+word_lookup = """You are a concise English-Chinese dictionary. For the user's English word, output in this clean compact plain-text format (no markdown stars or code fences):
+<word>   英 /.../   美 /.../
+
+<pos>. <concise Chinese definitions separated by ；>
+(up to 3 most common parts of speech, one per line)
+
+例：<one short natural English example sentence>
+    <concise Chinese translation of the example>"""
