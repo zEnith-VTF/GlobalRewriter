@@ -166,7 +166,7 @@ def test_missing_api_key_raises_clean_error() -> None:
 def test_dynamic_system_proxy_change_rebuilds_client(monkeypatch) -> None:
     proxy_state = {"val": {}}
     monkeypatch.setattr(
-        "global_rewriter.llm_client.urllib.request.getproxies",
+        "global_rewriter.llm_client.resolve_system_proxies",
         lambda: dict(proxy_state["val"]),
     )
 
@@ -188,6 +188,46 @@ def test_dynamic_system_proxy_change_rebuilds_client(monkeypatch) -> None:
         assert c3 is not c2
     finally:
         llm.close()
+
+
+def test_windows_registry_proxy_not_shadowed_by_no_proxy_env(monkeypatch) -> None:
+    """Regression: Windows Autostart with NO_PROXY env must still honor Windows Registry proxy."""
+    from global_rewriter.llm_client import resolve_system_proxies
+
+    monkeypatch.setattr(
+        "global_rewriter.llm_client.urllib.request.getproxies_environment",
+        lambda: {"no": "localhost,127.0.0.1,::1"},
+    )
+    monkeypatch.setattr(
+        "global_rewriter.llm_client.urllib.request.getproxies_registry",
+        lambda: {"http": "http://127.0.0.1:10808", "https": "http://127.0.0.1:10808"},
+        raising=False,
+    )
+
+    resolved = resolve_system_proxies()
+    assert resolved["http"] == "http://127.0.0.1:10808"
+    assert resolved["https"] == "http://127.0.0.1:10808"
+    assert "localhost" in resolved["no"]
+    assert "127.0.0.1" in resolved["no"]
+
+    # Remote API goes through proxy while local Ollama bypasses proxy directly
+    client = LLMClient._build_client(ApiConfig(proxy=""))
+    try:
+        tr_remote = client._transport_for_url(httpx.URL("https://api.deepseek.com/v1/chat/completions"))
+        tr_local = client._transport_for_url(httpx.URL("http://127.0.0.1:11434/v1/chat/completions"))
+        tr_lh = client._transport_for_url(httpx.URL("http://localhost:11434/v1/chat/completions"))
+        assert tr_remote is not client._transport
+        assert tr_local is client._transport
+        assert tr_lh is client._transport
+    finally:
+        client.close()
+
+    # NO_PROXY="*" disables all proxies
+    monkeypatch.setattr(
+        "global_rewriter.llm_client.urllib.request.getproxies_environment",
+        lambda: {"no": "*"},
+    )
+    assert resolve_system_proxies() == {}
 
 
 def test_stale_remote_protocol_error_auto_retries_once() -> None:

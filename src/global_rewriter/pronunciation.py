@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 
 from global_rewriter import APP_NAME
+from global_rewriter.llm_client import build_system_proxy_mounts
 
 logger = logging.getLogger("global_rewriter.audio")
 
@@ -85,12 +86,13 @@ def _fetch_pronunciation_mp3(word: str, accent: str = "us", proxy: str = "") -> 
 
     voice_type = 2 if accent == "us" else 1
     url = f"https://dict.youdao.com/dictvoice?audio={urllib.parse.quote(cleaned)}&type={voice_type}"
-    kwargs: dict = {"timeout": 5.0, "follow_redirects": True}
+    kwargs: dict = {"timeout": 5.0, "follow_redirects": True, "trust_env": False}
     if proxy:
         kwargs["proxy"] = proxy
-        kwargs["trust_env"] = False
     else:
-        kwargs["trust_env"] = True
+        mounts = build_system_proxy_mounts()
+        if mounts:
+            kwargs["mounts"] = mounts
 
     try:
         with httpx.Client(**kwargs) as client:

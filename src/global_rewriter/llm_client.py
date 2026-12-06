@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import threading
@@ -15,6 +16,113 @@ from global_rewriter.config import ApiConfig
 from global_rewriter.logging_setup import register_secret, sanitize_text
 
 logger = logging.getLogger("global_rewriter.llm")
+
+
+def _is_ip_literal(host: str) -> tuple[bool, bool]:
+    """Return (is_ipv4, is_ipv6) for a hostname or bracketed IPv6 literal."""
+    cleaned = host.strip("[]")
+    try:
+        addr = ipaddress.ip_address(cleaned)
+        return (addr.version == 4, addr.version == 6)
+    except ValueError:
+        return (False, False)
+
+
+def resolve_system_proxies() -> dict[str, str]:
+    """Merge environment proxies and Windows Registry system proxy cleanly.
+
+    Workaround for CPython's `urllib.request.getproxies()` short-circuit bug on Windows:
+    `getproxies_environment() or getproxies_registry()` skips reading Windows Internet
+    Settings whenever `NO_PROXY` is set in the environment without `HTTP_PROXY`/`HTTPS_PROXY`
+    (common for GUI apps launched via Windows Autostart / Explorer).
+    """
+    env_proxies: dict[str, str] = {}
+    reg_proxies: dict[str, str] = {}
+    try:
+        env_proxies = dict(urllib.request.getproxies_environment())
+    except Exception:
+        pass
+    get_reg = getattr(urllib.request, "getproxies_registry", None)
+    if callable(get_reg):
+        try:
+            reg_proxies = dict(get_reg())
+        except Exception:
+            pass
+
+    env_no_items = [h.strip() for h in env_proxies.get("no", "").split(",") if h.strip()]
+    if "*" in env_no_items:
+        return {}
+
+    merged: dict[str, str] = {}
+    for scheme in ("http", "https", "all"):
+        raw = (env_proxies.get(scheme) or reg_proxies.get(scheme) or "").strip()
+        if raw:
+            merged[scheme] = raw if "://" in raw else f"http://{raw}"
+
+    if not merged:
+        return {}
+
+    no_parts: list[str] = []
+    for raw_no in (env_proxies.get("no", ""), reg_proxies.get("no", "")):
+        for item in raw_no.split(","):
+            item = item.strip()
+            if item and item not in no_parts:
+                no_parts.append(item)
+    for loopback in ("localhost", "127.0.0.1", "::1"):
+        if loopback not in no_parts:
+            no_parts.append(loopback)
+    if no_parts:
+        merged["no"] = ",".join(no_parts)
+    return merged
+
+
+def build_system_proxy_mounts(
+    proxy_info: dict[str, str] | None = None,
+) -> dict[str, httpx.BaseTransport | None]:
+    """Convert resolved proxy map into an httpx `mounts` dict (with loopback bypass)."""
+    info = resolve_system_proxies() if proxy_info is None else proxy_info
+    mounts: dict[str, httpx.BaseTransport | None] = {}
+    for scheme in ("http", "https", "all"):
+        url = (info.get(scheme) or "").strip()
+        if not url:
+            continue
+        try:
+            mounts[f"{scheme}://"] = httpx.HTTPTransport(proxy=url)
+        except Exception as exc:
+            logger.warning(
+                "Skipping unsupported system proxy scheme (%s): %s",
+                scheme,
+                type(exc).__name__,
+            )
+
+    if not mounts:
+        return {}
+
+    for raw_host in info.get("no", "").split(","):
+        host = raw_host.strip()
+        if not host or host == "<local>":
+            continue
+        if host == "*":
+            return {}
+        is_v4, is_v6 = _is_ip_literal(host)
+        if "://" in host:
+            pattern = host
+        elif is_v4 or host.lower() == "localhost":
+            pattern = f"all://{host}"
+        elif is_v6:
+            cleaned_v6 = host.strip("[]")
+            pattern = f"all://[{cleaned_v6}]"
+        else:
+            if "*" in host and not host.startswith("*."):
+                continue
+            pattern = f"all://{host}" if host.startswith("*") else f"all://*{host}"
+        try:
+            httpx._utils.URLPattern(pattern)
+            mounts[pattern] = None
+        except Exception:
+            continue
+
+    return mounts
 
 
 class LLMError(Exception):
@@ -50,7 +158,7 @@ class LLMClient:
         if cfg.proxy:
             return ("explicit", cfg.proxy)
         try:
-            proxies = urllib.request.getproxies()
+            proxies = resolve_system_proxies()
         except Exception:
             proxies = {}
         return (
@@ -115,7 +223,10 @@ class LLMClient:
             kwargs["proxy"] = cfg.proxy
             kwargs["trust_env"] = False
         else:
-            kwargs["trust_env"] = True
+            mounts = build_system_proxy_mounts()
+            kwargs["trust_env"] = False
+            if mounts:
+                kwargs["mounts"] = mounts
         return httpx.Client(**kwargs)
 
     def update_config(self, api_config: ApiConfig) -> None:
