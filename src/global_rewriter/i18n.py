@@ -1,0 +1,336 @@
+"""Bilingual copy, effective UI language and Qt notifications."""
+
+from __future__ import annotations
+
+from PyQt5.QtCore import QCoreApplication, QLocale, QObject, pyqtSignal, pyqtSlot
+
+
+LANGUAGES = ("auto", "zh-CN", "en")
+
+# Each entry contains the Simplified Chinese and English versions together.
+_COPY = {
+    "system": ("跟随系统", "System default"),
+    "follow": ("跟随界面语言", "Match interface"),
+    "zh-CN": ("简体中文", "Simplified Chinese"),
+    "en": ("英语", "English"),
+    "zh-TW": ("繁体中文", "Traditional Chinese"),
+    "ja": ("日语", "Japanese"),
+    "ko": ("韩语", "Korean"),
+    "fr": ("法语", "French"),
+    "de": ("德语", "German"),
+    "es": ("西班牙语", "Spanish"),
+    "auto": ("自动 (中↔英)", "Auto (ZH ↔ EN)"),
+    "detected": ("自动检测", "Detected"),
+    "zh": ("中文", "Chinese"),
+    "language": ("语言 / Language", "Language / 语言"),
+    "interface": ("界面语言", "Interface language"),
+    "definitions": ("词典释义语言", "Dictionary definitions"),
+    "definitions_zh": ("中文释义", "Chinese"),
+    "definitions_en": ("英文释义", "English"),
+    "mode": ("当前模式", "Current mode"),
+    "mode_idiomatic": ("地道英文", "Natural English"),
+    "mode_formal": ("正式英文", "Formal English"),
+    "mode_polish": ("润色英文", "Polish English"),
+    "tone_idiomatic": ("语气：地道", "Tone: Natural"),
+    "tone_formal": ("语气：正式", "Tone: Formal"),
+    "tone_casual": ("语气：随意", "Tone: Casual"),
+    "tone_grammar": ("语气：只修语法", "Grammar only"),
+    "rewrite": ("中→英改写", "Chinese → English"),
+    "polish": ("英文润色", "Polish English"),
+    "custom": ("自定义改写", "Custom rewrite"),
+    "dictionary_zh": ("英汉词典", "EN → ZH"),
+    "dictionary_en": ("英英词典", "EN → EN"),
+    "float": ("浮动图标", "Floating icon"),
+    "alt": ("仅按住 Alt 时显示图标", "Show icon only while holding Alt"),
+    "double": ("网页双击自动翻译", "Translate on double-click in browsers"),
+    "pause": ("暂停", "Pause"),
+    "resume": ("已暂停（点击启用）", "Resume"),
+    "paused": ("已暂停", "Paused"),
+    "idle": ("运行中", "Running"),
+    "busy": ("改写中", "Rewriting"),
+    "settings_menu": ("设置与切换模型…", "Settings and models…"),
+    "key_menu": ("设置 API Key…", "Set API key…"),
+    "export": ("导出单词本…", "Export vocabulary…"),
+    "export_count": ("导出单词本 ({count})…", "Export vocabulary ({count})…"),
+    "open_config": ("打开配置文件", "Open configuration file"),
+    "reload": ("重新加载配置", "Reload configuration"),
+    "startup": ("开机自启", "Start with Windows"),
+    "quit": ("退出", "Quit"),
+    "set_key": ("设置 API Key", "Set API key"),
+    "key_env": (
+        "当前生效：环境变量 {name}（{mask}，优先于凭据管理器）",
+        "Using {name} ({mask}) from the environment. This overrides the stored key.",
+    ),
+    "key_store": ("当前生效：Windows 凭据管理器（{mask}）", "Using Windows Credential Manager ({mask})."),
+    "key_empty": ("当前尚未配置 API Key。", "No API key configured."),
+    "key_info": (
+        "API Key 加密保存在 Windows 凭据管理器中，不会写入配置或日志。",
+        "Your API key is encrypted in Windows Credential Manager and kept out of configuration files and logs.",
+    ),
+    "key_placeholder": ("粘贴你的 API Key…", "Paste your API key…"),
+    "show": ("显示", "Show"),
+    "hide": ("隐藏", "Hide"),
+    "clear": ("清除", "Clear"),
+    "clear_saved": ("清除已保存的 Key", "Clear saved key"),
+    "save": ("保存", "Save"),
+    "cancel": ("取消", "Cancel"),
+    "key_required": ("请输入有效的 API Key。", "Enter a valid API key."),
+    "key_save_error": (
+        "无法保存 API Key。请检查 Windows 凭据管理器。",
+        "Could not save the API key. Check Windows Credential Manager.",
+    ),
+    "key_clear_error": ("无法清除已保存的 API Key。", "Could not remove the saved API key."),
+    "key_missing": ("未配置", "Not configured"),
+    "key_blank": ("API Key 不能为空", "The API key cannot be empty."),
+    "key_saved": ("API Key 已保存到 Windows 凭据管理器。", "API key saved to Windows Credential Manager."),
+    "key_override": (
+        "环境变量 REWRITER_API_KEY 当前优先生效。",
+        "The REWRITER_API_KEY environment variable takes precedence.",
+    ),
+    "key_cleared": ("已清除凭据管理器中保存的 API Key。", "API key removed from Windows Credential Manager."),
+    "settings": ("模型与接口设置", "Model and API settings"),
+    "gemini": ("Google Gemini (OpenAI 兼容)", "Google Gemini (OpenAI-compatible)"),
+    "ollama": ("本地 Ollama", "Local Ollama"),
+    "custom_provider": ("自定义 (OpenAI 兼容)", "Custom (OpenAI-compatible)"),
+    "provider": ("服务商预设", "Provider"),
+    "url": ("接口地址", "Base URL"),
+    "model": ("模型名称", "Model"),
+    "fetch": ("拉取列表", "Fetch models"),
+    "fetch_tip": ("从当前接口的 /models 端点获取可用模型", "List models from the current /models endpoint"),
+    "key_label": ("API Key", "API key"),
+    "key_keep": ("留空保留原 Key，输入新 Key 则加密保存", "Leave blank to keep the current key"),
+    "key_local": (
+        "尚未配置 API Key。本地 Ollama 可留空或填写 ollama。",
+        "No API key set. For local Ollama, leave blank or enter ollama.",
+    ),
+    "proxy": ("HTTP 代理", "HTTP proxy"),
+    "proxy_hint": ("留空跟随系统代理，或填 http://127.0.0.1:10808", "Blank for system proxy, or http://127.0.0.1:10808"),
+    "online": (
+        "启用在线词典发音（有道音频，关闭后仅用本机 SAPI）",
+        "Use Youdao audio for pronunciation (off uses only local SAPI)",
+    ),
+    "online_tip": ("在线发音会将单词发送至 dict.youdao.com", "Online pronunciation sends the word to dict.youdao.com"),
+    "http_warning": (
+        "警告：API Key 和选中文本将通过明文 HTTP 传输。请改用 HTTPS，或仅在本机使用 HTTP 连接 Ollama。",
+        "Warning: Your API key and selected text will be sent over unencrypted HTTP. Use HTTPS or limit HTTP to local Ollama.",
+    ),
+    "test": ("测试连接", "Test connection"),
+    "advanced": ("高级配置 (config.toml)", "Advanced (config.toml)"),
+    "apply": ("保存并生效", "Save and apply"),
+    "need_url": ("请填写接口地址（Base URL）。", "Enter a base URL."),
+    "need_model": ("请填写或选择模型名称。", "Enter or choose a model."),
+    "fetching": ("正在拉取可用模型列表…", "Fetching models…"),
+    "fetch_error": ("拉取模型列表失败，请检查地址与网络。", "Could not fetch models. Check the URL and network."),
+    "no_models": ("接口未返回模型列表，可手动输入模型名。", "No models returned. Enter a model name manually."),
+    "fetched": ("已拉取 {count} 个可用模型。", "Available models: {count}."),
+    "testing": ("正在测试连接与延迟…", "Testing connection and latency…"),
+    "tested": ("连接成功！模型 {model} 可用，耗时 {ms} ms。", "Connected to {model} in {ms} ms."),
+    "test_error": ("连接测试失败。请检查接口设置。", "Connection test failed. Check the API settings."),
+    "translate": ("翻译", "Translate"),
+    "write": ("写作", "Write"),
+    "close": ("关闭 (Esc)", "Close (Esc)"),
+    "us": ("美", "US"),
+    "uk": ("英", "UK"),
+    "us_tip": ("朗读美式发音", "Play US pronunciation"),
+    "uk_tip": ("朗读英式发音", "Play UK pronunciation"),
+    "star": ("收藏到生词本", "Save to vocabulary"),
+    "unstar": ("已收藏（点击取消）", "Remove from vocabulary"),
+    "diff": ("对比", "Diff"),
+    "diff_tip": ("高亮对比原文与改写差异", "Highlight changes to the original text"),
+    "instruction": ("临时改写指令，如：精简一半（按回车生效）", "Custom instruction, e.g. shorten by half (Enter)"),
+    "copy": ("复制", "Copy"),
+    "copied": ("已复制", "Copied"),
+    "regen": ("重新生成", "Regenerate"),
+    "replace": ("替换", "Replace"),
+    "replace_tip": ("替换原文 (Ctrl+Enter)", "Replace selection (Ctrl+Enter)"),
+    "readonly_tip": ("原窗口为只读区域，请使用复制", "Selection is read-only. Use Copy instead."),
+    "readonly": ("只读", "Read-only"),
+    "cached": ("本地缓存", "Cached"),
+    "config_error": ("配置文件解析失败，已使用默认配置。", "Could not read config.toml. Using the default settings."),
+    "plaintext": (
+        "已忽略 config.toml 中的明文 api_key。请使用 REWRITER_API_KEY 或托盘菜单设置 API Key。",
+        "Ignored a plaintext api_key in config.toml. Use REWRITER_API_KEY or set the API key from the tray.",
+    ),
+    "hotkey_conflict": ("快捷键冲突", "Shortcut conflict"),
+    "started": (
+        "已启动。请在托盘菜单设置 API Key，或配置 REWRITER_API_KEY。",
+        "Running. Set an API key from the tray or use REWRITER_API_KEY.",
+    ),
+    "generate_error": ("生成时出现未知异常，请稍后重试。", "Could not generate a result. Try again later."),
+    "copy_error": ("复制失败，请重试。", "Could not copy. Try again."),
+    "selection_lost": (
+        "原窗口选区已失效，未执行替换。请重新划词或使用复制。",
+        "The selection changed. Select the text again or use Copy.",
+    ),
+    "replace_error": ("替换失败，请重试或使用复制。", "Could not replace the text. Try again or use Copy."),
+    "no_text": ("未选中文本", "No text selected"),
+    "too_long": ("选中文本超过 {limit} 字上限，已跳过。", "Selection exceeds the limit of {limit} characters."),
+    "rewrite_failed": ("改写失败", "Rewrite failed"),
+    "rewrite_error": ("发生未知错误，原文未改动。", "An error occurred. The original text is unchanged."),
+    "replace_failed": ("替换失败", "Replace failed"),
+    "paste_error": ("粘贴替换时出错，请重试。", "Could not paste the replacement. Try again."),
+    "no_undo": ("没有可撤销的替换记录。", "No replacement to undo."),
+    "undo_focus": (
+        "请切回原窗口或选中替换后的文字，再按撤销快捷键。",
+        "Return to the original window or select the replacement, then press Undo again.",
+    ),
+    "undo_error": ("撤销失败，请尝试 Ctrl+Z。", "Could not undo. Try Ctrl+Z."),
+    "vocab_empty": (
+        "单词本目前为空。在网页双击英文单词后点 ☆ 即可收藏。",
+        "Your vocabulary is empty. Double-click an English word in a browser and select ☆ to save it.",
+    ),
+    "vocab_file": ("GlobalRewriter_单词本.md", "GlobalRewriter_Vocabulary.md"),
+    "export_title": ("导出单词本", "Export vocabulary"),
+    "filters": (
+        "Markdown (*.md);;CSV 表格 (*.csv);;Anki 导入文本 (*.tsv)",
+        "Markdown (*.md);;CSV spreadsheet (*.csv);;Anki import (*.tsv)",
+    ),
+    "exported": ("已导出 {count} 个生词到 {name}", "Exported {count} entries to {name}"),
+    "export_error": ("导出失败。请检查保存位置。", "Export failed. Check the destination."),
+    "save_error": ("保存配置失败。请检查配置文件。", "Could not save settings. Check config.toml."),
+    "saved": ("设置已生效，当前模型为 {model}。", "Settings applied. Current model: {model}."),
+    "open_error": ("无法打开配置文件。", "Could not open config.toml."),
+    "reload_title": ("配置重载提示", "Configuration warnings"),
+    "reloaded": ("配置与快捷键已重新加载。", "Configuration and shortcuts reloaded."),
+    "vocab": ("生词本", "Vocabulary"),
+    "added": ("收藏时间：{date}", "Saved on {date}"),
+    "auth": (
+        "API 认证失败 ({status})，请检查 API Key 或权限。",
+        "Authentication failed ({status}). Check your API key and permissions.",
+    ),
+    "not_found": (
+        "API 地址或模型不存在 (404)，请检查接口地址和模型。",
+        "Endpoint or model not found (404). Check the base URL and model.",
+    ),
+    "rate_limit": ("API 请求过于频繁或额度不足 (429)，请稍后再试。", "Rate limit or quota reached (429). Try again later."),
+    "server_error": ("模型服务端错误 ({status})，请稍后重试。", "Model server error ({status}). Try again later."),
+    "api_error": ("API 请求失败 (HTTP {status})。", "API request failed (HTTP {status})."),
+    "timeout": ("请求超时，请检查网络或代理设置。", "Request timed out. Check your network and proxy."),
+    "proxy_error": ("代理连接失败，请检查代理设置。", "Could not connect to the proxy. Check the proxy settings."),
+    "network": ("网络连接失败，无法连接到 API 服务器。", "Network error. Could not connect to the API server."),
+    "network_error": ("网络请求异常，请检查网络连接。", "Network request failed. Check your connection."),
+    "unknown": ("请求异常：{kind}", "Request failed ({kind})."),
+    "missing_key": (
+        "尚未配置 API Key。请从托盘菜单设置，或配置 REWRITER_API_KEY。",
+        "No API key configured. Set one from the tray or use REWRITER_API_KEY.",
+    ),
+    "empty_response": ("模型返回内容为空。", "The model returned an empty response."),
+    "cancelled": ("已取消生成。", "Generation cancelled."),
+    "clipboard_open": ("无法打开系统剪贴板", "Could not open the clipboard."),
+    "clipboard_write": ("写入系统剪贴板失败", "Could not write to the clipboard."),
+    "shortcut_empty": ("快捷键不能为空", "A shortcut cannot be empty."),
+    "shortcut_invalid": ("无效快捷键：{shortcut}", "Invalid shortcut: {shortcut}"),
+    "shortcut_main": ("快捷键必须且只能包含一个主键：{shortcut}", "A shortcut needs exactly one main key: {shortcut}"),
+    "shortcut_modifier": (
+        "全局快捷键至少需要一个修饰键（Ctrl/Alt/Shift/Win）：{shortcut}",
+        "Use at least one modifier (Ctrl/Alt/Shift/Win): {shortcut}",
+    ),
+    "shortcut_key": ("不支持的按键 {key}（来自 {shortcut}）", "Unsupported key {key} in {shortcut}"),
+    "shortcut_config": ("快捷键配置无效 ({action})：{error}", "Invalid shortcut for {action}: {error}"),
+    "shortcut_duplicate": (
+        "快捷键 {shortcut} 在配置文件中重复分配（{first} 与 {second}）",
+        "Shortcut {shortcut} is assigned to both {first} and {second}.",
+    ),
+    "shortcut_taken": (
+        "快捷键 {shortcut} 已被其他程序占用",
+        "Shortcut {shortcut} is already in use by another application.",
+    ),
+    "shortcut_fail": ("快捷键 {shortcut} 注册失败（错误码 {code}）", "Could not register {shortcut} (error {code})."),
+}
+STRINGS = {
+    lang: {key: pair[index] for key, pair in _COPY.items()}
+    for index, lang in enumerate(("zh-CN", "en"))
+}
+
+
+def system_language() -> str:
+    return QLocale.system().name()
+
+
+def resolve_language(preference: str = "auto") -> str:
+    if preference in ("zh-CN", "en"):
+        return preference
+    return "zh-CN" if system_language().lower().startswith("zh") else "en"
+
+
+class _Broadcast(QObject):
+    changed = pyqtSignal()
+    requested = pyqtSignal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requested.connect(self._apply)
+
+    @pyqtSlot(str)
+    def _apply(self, preference: str) -> None:
+        if language_events.update(preference):
+            self.changed.emit()
+
+
+class LanguageState:
+    """Keep preferences independent of the lifetime of any one QApplication."""
+
+    def __init__(self) -> None:
+        self.preference = "auto"
+        self.effective = resolve_language()
+
+    def update(self, preference: str) -> bool:
+        effective = resolve_language(preference)
+        if (preference, effective) == (self.preference, self.effective):
+            return False
+        self.preference, self.effective = preference, effective
+        return True
+
+    @property
+    def bus(self) -> _Broadcast:
+        app = QCoreApplication.instance()
+        if not hasattr(app, "_language_broadcast"):
+            bus = _Broadcast()
+            bus.moveToThread(app.thread())
+            app._language_broadcast = bus
+        return app._language_broadcast
+
+    @property
+    def changed(self):
+        return self.bus.changed
+
+
+language_events = LanguageState()
+
+
+def set_language(preference: str) -> None:
+    """Queue changes from workers on the GUI thread when Qt is running."""
+    preference = preference if preference in LANGUAGES else "auto"
+    if QCoreApplication.instance() is None:
+        language_events.update(preference)
+    else:
+        language_events.bus.requested.emit(preference)
+
+
+def dictionary_language(preference: str = "auto") -> str:
+    return preference if preference in ("zh-CN", "en") else language_events.effective
+
+
+def tr(key: str, /, **kwargs) -> str:
+    return STRINGS[language_events.effective][key].format(**kwargs)
+
+
+class Message(str):
+    """String-compatible status that can be rendered again after a locale change."""
+
+    def __new__(cls, key: str, /, **kwargs):
+        value = super().__new__(cls, tr(key, **kwargs))
+        value.key = key
+        value.params = kwargs
+        return value
+
+    def render(self) -> str:
+        params = {
+            key: value.render() if isinstance(value, Message) else value
+            for key, value in self.params.items()
+        }
+        return tr(self.key, **params)
+
+
+def render(message: str) -> str:
+    return message.render() if isinstance(message, Message) else message

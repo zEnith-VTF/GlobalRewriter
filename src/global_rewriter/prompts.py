@@ -2,26 +2,19 @@
 
 from __future__ import annotations
 
+from global_rewriter.i18n import STRINGS, Message, dictionary_language as effective_dictionary_language
 from global_rewriter.config import PromptsConfig
 from global_rewriter.language import (
     AUTO_TARGET_OPTION,
+    TARGET_IDS,
+    target_id,
     is_chinese_or_mixed,
     is_single_english_word,
     resolve_translation_direction,
 )
 
-MODE_LABELS: dict[str, str] = {
-    "idiomatic": "地道英文",
-    "formal": "正式英文",
-    "polish": "润色英文",
-}
-
-WRITE_TONES: tuple[tuple[str, str], ...] = (
-    ("idiomatic", "地道"),
-    ("formal", "正式"),
-    ("casual", "随意"),
-    ("grammar", "只修语法"),
-)
+MODE_LABELS = {key: f"mode_{key}" for key in ("idiomatic", "formal", "polish")}
+WRITE_TONES = ("idiomatic", "formal", "casual", "grammar")
 
 MODE_TO_WRITE_TONE: dict[str, str] = {
     "idiomatic": "idiomatic",
@@ -45,26 +38,26 @@ def build_translate_prompt(
     prompts: PromptsConfig,
     *,
     prefer_word_lookup: bool = False,
+    dictionary_language: str = "auto",
 ) -> tuple[str, str, str]:
-    """Return (system_prompt, source_label, resolved_target_lang).
-
-    When `prefer_word_lookup` is True (e.g. webpage double-click) and `text` is a single
-    English word targeting Auto or Simplified Chinese, use the concise dictionary prompt.
-    """
-    source_label, target_lang = resolve_translation_direction(text, target_option)
+    """Return the prompt, source ID or dictionary marker, and resolved target ID."""
+    definitions = effective_dictionary_language(dictionary_language)
     if (
         prefer_word_lookup
         and is_single_english_word(text)
-        and target_option in ("", AUTO_TARGET_OPTION, "简体中文")
+        and target_id(target_option) in (AUTO_TARGET_OPTION, definitions)
     ):
-        return prompts.word_lookup, "词典", "简体中文"
+        prompt = prompts.word_lookup_en if definitions == "en" else prompts.word_lookup
+        return prompt, "dictionary", definitions
 
+    source_id, target = resolve_translation_direction(text, target_option)
+    target_lang = STRINGS["en"][target] if target in TARGET_IDS else target
     template = prompts.translate
     if "{target_lang}" in template:
         system_prompt = template.replace("{target_lang}", target_lang)
     else:
         system_prompt = f"{template}\nTarget language: {target_lang}"
-    return system_prompt, source_label, target_lang
+    return system_prompt, source_id, target
 
 
 def build_write_prompt(
@@ -75,7 +68,7 @@ def build_write_prompt(
 ) -> tuple[str, str]:
     """Return (system_prompt, mode_hint) for the Write tab, supporting custom instructions."""
     zh = is_chinese_or_mixed(text)
-    mode_hint = "中→英改写" if zh else "英文润色"
+    mode_hint = Message("rewrite" if zh else "polish")
 
     if tone == "formal":
         base_prompt = prompts.formal if zh else prompts.formal_en
@@ -93,6 +86,6 @@ def build_write_prompt(
             f"Additional user instruction (highest priority while keeping output clean with no explanations): "
             f"{extra}"
         )
-        return combined, "自定义改写"
+        return combined, Message("custom")
 
     return base_prompt, mode_hint

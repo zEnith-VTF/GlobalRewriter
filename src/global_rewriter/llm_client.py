@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 import httpx
 
+from global_rewriter.i18n import Message
 from global_rewriter.config import ApiConfig
 from global_rewriter.logging_setup import register_secret, sanitize_text
 
@@ -320,7 +321,7 @@ class LLMClient:
     ) -> tuple[bool, str]:
         """Run a minimal Chat Completions ping to verify URL, proxy, key, and model.
 
-        Returns (ok, friendly_chinese_status_message).
+        Returns (ok, localized_status_message).
         """
         cfg = ApiConfig(
             base_url=base_url.strip().rstrip("/"),
@@ -339,7 +340,7 @@ class LLMClient:
                 mode_tag="settings:test",
             )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            return True, f"连接成功！模型 {cfg.model} 可用，耗时 {elapsed_ms} ms。"
+            return True, Message("tested", model=cfg.model, ms=elapsed_ms)
         except LLMError as exc:
             return False, exc.user_message
         finally:
@@ -358,38 +359,38 @@ class LLMClient:
         if status_code in (401, 403):
             return LLMError(
                 "auth",
-                f"API 认证失败 ({status_code})，请检查 API Key 或权限。",
+                Message("auth", status=status_code),
             )
         if status_code == 404:
             return LLMError(
                 "not_found",
-                "API 地址或模型不存在 (404)，请检查 config.toml 中的 base_url 和 model。",
+                Message("not_found"),
             )
         if status_code == 429:
             return LLMError(
                 "rate_limit",
-                "API 请求过于频繁或额度不足 (429)，请稍后再试。",
+                Message("rate_limit"),
             )
         if 500 <= status_code < 600:
             return LLMError(
                 "server_error",
-                f"模型服务端错误 ({status_code})，请稍后重试。",
+                Message("server_error", status=status_code),
             )
-        return LLMError("api_error", f"API 请求失败 (HTTP {status_code})。")
+        return LLMError("api_error", Message("api_error", status=status_code))
 
     @staticmethod
     def _map_exception(exc: Exception) -> LLMError:
         if isinstance(exc, LLMError):
             return exc
         if isinstance(exc, httpx.TimeoutException):
-            return LLMError("timeout", "请求超时，请检查网络或代理设置。")
+            return LLMError("timeout", Message("timeout"))
         if isinstance(exc, httpx.ProxyError):
-            return LLMError("proxy", "代理连接失败，请检查 config.toml 中的 proxy 配置。")
+            return LLMError("proxy", Message("proxy_error"))
         if isinstance(exc, httpx.ConnectError):
-            return LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+            return LLMError("network", Message("network"))
         if isinstance(exc, httpx.HTTPError):
-            return LLMError("network", "网络请求异常，请检查网络连接。")
-        return LLMError("unknown", f"请求异常：{sanitize_text(type(exc).__name__)}")
+            return LLMError("network", Message("network_error"))
+        return LLMError("unknown", Message("unknown", kind=sanitize_text(type(exc).__name__)))
 
     @staticmethod
     def _clean_output(text: str) -> str:
@@ -407,7 +408,7 @@ class LLMClient:
         if not api_key or not api_key.strip():
             raise LLMError(
                 "missing_key",
-                "尚未配置 API Key，请右键托盘图标选择「设置 API Key」或配置环境变量 REWRITER_API_KEY。",
+                Message("missing_key"),
             )
         key = api_key.strip()
         register_secret(key)
@@ -446,12 +447,12 @@ class LLMClient:
                 data = resp.json()
                 choices = data.get("choices") or []
                 if not choices:
-                    raise LLMError("empty_response", "模型未返回有效内容。")
+                    raise LLMError("empty_response", Message("empty_response"))
                 msg = choices[0].get("message") or {}
                 content = msg.get("content") or ""
                 cleaned = self._clean_output(content)
                 if not cleaned:
-                    raise LLMError("empty_response", "模型返回内容为空。")
+                    raise LLMError("empty_response", Message("empty_response"))
 
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 logger.info(
@@ -483,7 +484,7 @@ class LLMClient:
                         elapsed_ms,
                     )
                 raise err from None
-        raise LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+        raise LLMError("network", Message("network"))
 
     def stream_completion(
         self,
@@ -498,7 +499,7 @@ class LLMClient:
         if not api_key or not api_key.strip():
             raise LLMError(
                 "missing_key",
-                "尚未配置 API Key，请点击下方按钮或托盘菜单「设置 API Key」。",
+                Message("missing_key"),
             )
         key = api_key.strip()
         register_secret(key)
@@ -548,7 +549,7 @@ class LLMClient:
                     else:
                         for raw_line in resp.iter_lines():
                             if cancel_event is not None and cancel_event.is_set():
-                                raise LLMError("cancelled", "已取消生成。")
+                                raise LLMError("cancelled", Message("cancelled"))
                             line = raw_line.strip()
                             if not line or line.startswith(":"):
                                 continue
@@ -571,11 +572,11 @@ class LLMClient:
                                 on_chunk(piece)
 
                 if cancel_event is not None and cancel_event.is_set():
-                    raise LLMError("cancelled", "已取消生成。")
+                    raise LLMError("cancelled", Message("cancelled"))
 
                 full_text = self._clean_output("".join(chunks))
                 if not full_text:
-                    raise LLMError("empty_response", "模型返回内容为空。")
+                    raise LLMError("empty_response", Message("empty_response"))
 
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 logger.info(
@@ -607,4 +608,4 @@ class LLMClient:
                         elapsed_ms,
                     )
                 raise err from None
-        raise LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+        raise LLMError("network", Message("network"))

@@ -1,0 +1,326 @@
+"""Real Qt widgets, local configuration and simulated LLM responses only."""
+
+import json
+import threading
+import time
+from unittest.mock import MagicMock
+
+import pytest
+from PyQt5.QtCore import QPoint, QRect, Qt, QTimer
+from PyQt5.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QLabel, QPushButton, QStyle, QStyleOptionComboBox,
+)
+
+from global_rewriter import controller, i18n
+from global_rewriter.config import ApiConfig, load_config, update_ui_settings_in_config
+from global_rewriter.controller import AppController, SelectionContext
+from global_rewriter.ui import settings_dialog, tray
+from global_rewriter.ui.settings_dialog import SettingsDialog
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def isolate(app, monkeypatch):
+    previous = i18n.language_events.preference
+    monkeypatch.setattr(controller, "is_autostart_enabled", lambda: False)
+    monkeypatch.setattr(controller.TrayManager, "notify", MagicMock())
+    for module in (controller, settings_dialog, tray):
+        monkeypatch.setattr(module, "get_api_key", lambda: (None, "none"))
+    i18n.set_language("zh-CN")
+    yield
+    i18n.set_language(previous)
+    app.processEvents()
+
+
+@pytest.fixture
+def ctrl(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[ui]\nui_language = "zh-CN"\n[translation]\n'
+        'target_languages = ["自动检测", "简体中文", "English", "Latin (classical)"]',
+        encoding="utf-8",
+    )
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"last_target_lang": "自动检测"}), encoding="utf-8")
+    controller = AppController(
+        config_path=path, state_path=state, llm_client=MagicMock(),
+        clipboard=MagicMock(), uia_worker=MagicMock(), start_hooks=False,
+    )
+    controller._active_selection = SelectionContext(
+        "apple", 1, 1, "msedge.exe", False, 0, 0, gesture="double_click"
+    )
+    controller._popup.setAttribute(Qt.WA_DontShowOnScreen)
+    controller._popup.open_for_selection("apple", False, 80, 100)
+    try:
+        yield controller
+    finally:
+        controller.shutdown()
+
+
+def settle(app):
+    # QSS changes post layout requests for both parent and child layouts.
+    for _ in range(3):
+        app.processEvents()
+
+
+def wait_until(app, predicate):
+    deadline = time.monotonic() + 3
+    while not predicate() and time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    assert predicate()
+
+
+def check_widths(widget):
+    for control in widget.findChildren((QPushButton, QCheckBox, QLabel, QComboBox)):
+        if not control.isVisible():
+            continue
+        if isinstance(control, QComboBox):
+            opt = QStyleOptionComboBox()
+            control.initStyleOption(opt)
+            rect = control.style().subControlRect(
+                QStyle.CC_ComboBox, opt, QStyle.SC_ComboBoxEditField, control
+            )
+            text = control.currentText()
+            assert rect.width() >= control.fontMetrics().horizontalAdvance(text), text
+        elif isinstance(control, QLabel) and control.wordWrap():
+            assert control.height() >= control.heightForWidth(control.width()), control.objectName()
+        elif control.text():
+            assert control.width() >= control.sizeHint().width(), control.text()
+
+
+@pytest.mark.parametrize("url, warn", [
+    ("http://api.example.com/v1", True),
+    ("HTTP://localhost.example.com/v1", True),
+    ("http://localhost@api.example.com/v1", True),
+    ("http://192.168.1.11:8080/v1", True),
+    ("https://api.example.com/v1", False),
+    ("http://127.0.0.1:11434/v1", False),
+    ("http://localhost:11434/v1", False),
+    ("http://[::1]:11434/v1", False),
+])
+def test_http_warning_is_localized_and_nonblocking(app, url, warn):
+    dialog = SettingsDialog(ApiConfig())
+    dialog.setAttribute(Qt.WA_DontShowOnScreen)
+    dialog.show()
+    try:
+        dialog._base_url_edit.setText(url)
+        settle(app)
+        warning = dialog._http_warning
+        assert warning.isVisible() is warn
+        assert "明文 HTTP" in warning.text()
+        i18n.set_language("en")
+        settle(app)
+        assert warning.isVisible() is warn
+        assert "API key and selected text" in warning.text()
+        assert all(word in warning.text() for word in ("unencrypted HTTP", "HTTPS", "Ollama"))
+        check_widths(dialog)
+        dialog._save_btn.click()
+        assert dialog.result() == dialog.Accepted
+        assert dialog.result_base_url == url.rstrip("/")
+    finally:
+        dialog.close()
+
+
+def test_language_changes_are_queued_to_gui_thread(app):
+    changes = []
+
+    def record():
+        changes.append(threading.current_thread())
+
+    i18n.language_events.changed.connect(record)
+    try:
+        worker = threading.Thread(target=i18n.set_language, args=("en",))
+        worker.start()
+        worker.join(timeout=2)
+        assert not changes
+        wait_until(app, lambda: bool(changes))
+        assert changes == [threading.current_thread()]
+    finally:
+        i18n.language_events.changed.disconnect(record)
+
+
+def test_tray_switch_preserves_completed_popup_and_open_dialogs(ctrl, app):
+    popup, menu = ctrl._popup, ctrl._tray
+    menu.set_vocab_count(2)
+    menu._pause_action.setChecked(True)
+    popup.set_active_tab("write")
+    popup.set_write_tone("formal")
+    popup._custom_instruction_edit.setText("Make it shorter")
+    popup._diff_btn.setChecked(True)
+    text = "\n".join(f"Sentence {i}" for i in range(200))
+    popup.finish_streaming(text, 0.5)
+    settings = SettingsDialog(ctrl._config.api, ui_config=ctrl._config.ui)
+    keys = tray.ApiKeyDialog()
+    for window in (settings, keys):
+        window.setAttribute(Qt.WA_DontShowOnScreen)
+        window.show()
+    settings._base_url_edit.setText("http://api.example.com/v1")
+    settings._model_combo.setCurrentText("custom-model")
+    settings._online_pronunciation.setChecked(False)
+    settings._dictionary_language_combo.setCurrentIndex(2)
+    settings._set_status(i18n.Message("tested", model="fixture", ms=17), "ok")
+    settle(app)
+    sb = popup._output_view.verticalScrollBar()
+    sb.setValue(40)
+    assert sb.value() == 40
+    before = popup._output_view.toHtml()
+    try:
+        for code, tab in (("en", "Write"), ("zh-CN", "写作"), ("en", "Write")):
+            menu._language_actions[code].trigger()
+            settle(app)
+            assert load_config(ctrl._config_path)[0].ui.ui_language == code
+            assert menu._language_group.checkedAction().data() == code
+            assert menu._pause_action.isChecked()
+            assert "(2)" in menu._export_vocab_action.text()
+            assert popup._tab_write_btn.text().strip() == tab
+            assert popup._source_text == "apple" and popup._current_output == text
+            assert popup._output_view.toHtml() == before and sb.value() == 40
+            assert popup.current_write_tone == "formal"
+            assert popup.current_custom_instruction == "Make it shorter"
+            assert popup._diff_enabled and not popup._replace_btn.isEnabled()
+            assert popup.current_target_language == "auto"
+            assert popup._target_lang_combo.itemData(3) == "Latin (classical)"
+            assert settings._model_combo.currentText() == "custom-model"
+            assert settings._base_url_edit.text() == "http://api.example.com/v1"
+            assert settings._dictionary_language_combo.currentData() == "en"
+            assert not settings._online_pronunciation.isChecked()
+            ctrl._llm.stream_completion.assert_not_called()
+            ctrl._llm.complete_once.assert_not_called()
+        assert menu._pause_action.text() == "Resume"
+        assert menu._mode_actions["formal"].text() == "Formal English"
+        assert "Paused" in menu._tray.toolTip()
+        assert popup._status_label.text() == "Read-only"
+        assert settings._save_btn.text() == "Save and apply"
+        assert "Connected to fixture in 17 ms" in settings._status_label.text()
+        assert keys._clear_btn.text() == "Clear saved key"
+        for widget in (popup, keys, settings):
+            check_widths(widget)
+    finally:
+        settings.close()
+        keys.close()
+
+
+def test_settings_persist_language_changes_without_retrying_auth(ctrl, app, monkeypatch):
+    popup = ctrl._popup
+    ctrl._last_popup_had_key_error = True
+    popup.show_error(i18n.Message("missing_key"), show_key_button=True)
+
+    def choose(dialog):
+        dialog._ui_language_combo.setCurrentIndex(2)
+        dialog._dictionary_language_combo.setCurrentIndex(1)
+        dialog._save_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(SettingsDialog, "exec_", choose)
+    ctrl._on_open_settings()
+    settle(app)
+    cfg, warnings = load_config(ctrl._config_path)
+    assert not warnings
+    assert cfg.ui.ui_language == "en" and cfg.ui.dictionary_language == "zh-CN"
+    assert "No API key" in popup._error_label.text()
+    assert popup._error_key_btn.text() == "Set API key"
+    assert ctrl._tray._language_actions["en"].isChecked()
+    update_ui_settings_in_config("zh-CN", "en", ctrl._config_path)
+    ctrl._tray.reload_config_requested.emit()
+    assert "尚未配置" in popup._error_label.text()
+    ctrl._tray._language_actions["en"].trigger()
+    assert load_config(ctrl._config_path)[0].ui.dictionary_language == "en"
+    ctrl._llm.stream_completion.assert_not_called()
+    ctrl._llm.update_config.assert_not_called()
+
+
+def test_stream_switch_and_cache_are_bound_to_request_language(ctrl, app):
+    popup = ctrl._popup
+    release = threading.Event()
+
+    def respond(**kwargs):
+        if kwargs["system_prompt"] == ctrl._config.prompts.word_lookup:
+            kwargs["on_chunk"]("apple")
+            release.wait(timeout=3)
+            return "apple\nn. 苹果"
+        return "apple\nn. A fruit\ne.g. Eat an apple."
+
+    ctrl._llm.stream_completion.side_effect = respond
+
+    def lookup():
+        ctrl._start_popup_generation("translate", "auto", "idiomatic", False)
+
+    lookup()
+    try:
+        wait_until(app, lambda: popup._current_output == "apple")
+        popup.set_favorite_state(True)
+        ctrl._tray._language_actions["en"].trigger()
+        settle(app)
+        assert popup._current_output == "apple" and popup._is_streaming
+        assert popup._is_word_lookup and popup._is_favorite
+        assert popup._star_btn.toolTip() == "Remove from vocabulary"
+        assert popup._direction_badge.text() == "EN → ZH"
+        assert ctrl._llm.stream_completion.call_count == 1
+    finally:
+        release.set()
+    wait_until(app, lambda: not popup._is_streaming)
+    assert ctrl._dict_store.get_cached("apple", "en") is None
+    assert "苹果" in ctrl._dict_store.get_cached("apple", "zh-CN")
+    lookup()
+    wait_until(app, lambda: not popup._is_streaming)
+    assert "A fruit" in ctrl._dict_store.get_cached("apple", "en")
+    assert popup._direction_badge.text() == "EN → EN"
+    assert "e.g." in popup._output_view.toPlainText()
+    settle(app)
+    check_widths(popup)
+    ctrl._tray._language_actions["zh-CN"].trigger()
+    assert "A fruit" in popup._current_output
+    lookup()
+    assert "苹果" in popup._current_output
+    assert ctrl._llm.stream_completion.call_count == 2
+
+
+def test_tray_hit_keeps_popup_but_regular_outside_click_closes(ctrl, monkeypatch):
+    ctrl._hooks.popup_visible = True
+    monkeypatch.setattr(tray.QCursor, "pos", lambda: QPoint(500, 500))
+    bounds = QRect(490, 490, 20, 20)
+    monkeypatch.setattr(ctrl._tray._tray, "geometry", lambda: bounds)
+    ctrl._on_popup_outside_click_main()
+    assert ctrl._popup.isVisible() and ctrl._hooks.popup_visible
+    monkeypatch.setattr(ctrl._tray._tray, "geometry", QRect)
+    ctrl._on_popup_outside_click_main()
+    assert not ctrl._popup.isVisible() and not ctrl._hooks.popup_visible
+
+
+def test_modal_save_then_pinned_dictionary_cache_on_tray_switch(ctrl, app, monkeypatch):
+    class HiddenSettings(SettingsDialog):
+        def exec_(self):
+            self.setAttribute(Qt.WA_DontShowOnScreen)
+            self._ui_language_combo.setCurrentIndex(2)
+            self._dictionary_language_combo.setCurrentIndex(1)
+            QTimer.singleShot(0, self._save_btn.click)
+            QTimer.singleShot(2000, self.reject)
+            return super().exec_()
+
+    monkeypatch.setattr(controller, "SettingsDialog", HiddenSettings)
+    ctrl._tray._open_settings.trigger()
+    assert ctrl._config.ui.ui_language == "en"
+    assert ctrl._config.ui.dictionary_language == "zh-CN"
+    ctrl._dict_store.put_cached("apple", "苹果", "zh-CN")
+    ctrl._dict_store.put_cached("apple", "fruit", "en")
+    popup = ctrl._popup
+    ctrl._start_popup_generation("translate", "auto", "idiomatic", False)
+    assert popup._current_output == "苹果"
+    assert popup._status_label.text() == "Cached"
+    for lang in ("zh-CN", "en"):
+        ctrl._tray._language_actions[lang].trigger()
+        settle(app)
+        assert popup._current_output == "苹果"
+        assert popup._is_word_lookup and popup._us_audio_btn.isVisible()
+        assert popup._target_lang_combo.itemData(1) == "zh-CN"
+        check_widths(popup)
+    assert popup._target_lang_combo.itemText(1) == "Simplified Chinese"
+    popup._target_lang_combo.setCurrentIndex(1)
+    settle(app)
+    check_widths(popup)
+    ctrl._llm.stream_completion.assert_not_called()

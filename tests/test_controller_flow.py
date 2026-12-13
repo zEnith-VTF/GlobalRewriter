@@ -11,6 +11,7 @@ import httpx
 import pytest
 from PyQt5.QtWidgets import QApplication
 
+from global_rewriter.i18n import dictionary_language, tr
 from global_rewriter.config import ApiConfig, load_config, update_api_settings_in_config
 from global_rewriter.controller import (
     AppController,
@@ -41,7 +42,7 @@ def test_validate_selection_text_bounds() -> None:
 
 
 def test_mask_api_key() -> None:
-    assert mask_api_key(None) == "未配置"
+    assert mask_api_key(None) == tr("key_missing")
     assert mask_api_key("short") == "•••••"
     assert mask_api_key("sk-1234567890abcd") == "sk-1••••••••abcd"
 
@@ -183,7 +184,7 @@ def test_hotkey_offline_failure_does_not_touch_original_text(
         # Original text must NEVER be touched on network error!
         mock_cb.paste_and_restore.assert_not_called()
         assert ctrl._last_undo is None
-        assert any(is_err and "网络" in msg for _, msg, is_err in notifications)
+        assert any(is_err and tr("network") in msg for _, msg, is_err in notifications)
     finally:
         ctrl.shutdown()
 
@@ -410,7 +411,9 @@ def test_webpage_double_click_auto_translate_rules_and_flow(
         assert ctrl._popup.active_tab == "translate"
         assert ctrl._state.last_tab == "write"
         assert "时代" in ctrl._popup._output_view.toPlainText()
-        assert captured_prompts and captured_prompts[0] == ctrl._config.prompts.word_lookup
+        prompts = ctrl._config.prompts
+        expected = prompts.word_lookup_en if dictionary_language() == "en" else prompts.word_lookup
+        assert captured_prompts and captured_prompts[0] == expected
     finally:
         ctrl.shutdown()
 
@@ -510,7 +513,7 @@ def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeyp
 
         assert llm_calls["count"] == 1  # ZERO additional API requests!
         assert "机缘巧合" in ctrl2._popup._output_view.toPlainText()
-        assert "本地缓存" in ctrl2._popup._status_label.text()
+        assert tr("cached") in ctrl2._popup._status_label.text()
         assert ctrl2._popup._is_favorite is True
     finally:
         ctrl2.shutdown()

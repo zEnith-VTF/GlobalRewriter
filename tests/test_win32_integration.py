@@ -51,8 +51,8 @@ def test_input_hook_service_register_conflict_and_reload() -> None:
 
         # Second registration of the SAME hotkey MUST report OS-level conflict (error 1409)!
         c2 = svc2.start({"t1": "Ctrl+Alt+Shift+F19", "dup": "Ctrl+Alt+Shift+F19"})
-        assert any("已被其他程序占用" in m for m in c2)
-        assert any("重复分配" in m for m in c2)
+        assert any("已被其他程序占用" in m or "already in use" in m for m in c2)
+        assert any("重复分配" in m or "assigned to both" in m for m in c2)
 
         # Reload svc2 to a free hotkey -> zero conflicts
         c2_reloaded = svc2.reload_hotkeys({"t1": "Ctrl+Alt+Shift+F20"})

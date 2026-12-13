@@ -84,7 +84,7 @@ def test_plaintext_api_key_in_toml_is_ignored_with_warning(tmp_path: Path) -> No
     assert cfg.api.model == "deepseek-chat"
     assert cfg.api.proxy == "http://127.0.0.1:10808"
     assert not hasattr(cfg.api, "api_key")
-    assert any("明文 api_key" in w for w in warnings)
+    assert any("api_key" in w for w in warnings)
 
 
 def test_corrupt_toml_falls_back_to_defaults(tmp_path: Path) -> None:
@@ -108,7 +108,7 @@ def test_ui_state_roundtrip(tmp_path: Path) -> None:
     state_path = tmp_path / "state.json"
     st = UiState(
         last_tab="write",
-        last_target_lang="日本語",
+        last_target_lang="ja",
         last_write_tone="formal",
         active_mode="polish",
         floating_enabled=False,

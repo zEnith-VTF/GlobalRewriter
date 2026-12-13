@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
-from PyQt5.QtCore import QPointF, Qt, pyqtSignal
+from PyQt5.QtCore import QSignalBlocker, QPointF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import (
     QCheckBox,
@@ -19,6 +21,37 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QVBoxLayout,
 )
+
+
+from global_rewriter import APP_NAME
+from global_rewriter.config import ApiConfig, UiConfig
+from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
+from global_rewriter.llm_client import LLMClient, LLMError
+from global_rewriter.secrets_store import (
+    ENV_VAR_NAME,
+    delete_api_key,
+    get_api_key,
+    mask_api_key,
+    set_api_key,
+)
+from global_rewriter.win32_dpi import apply_win11_dark_rounded
+
+
+def needs_http_warning(base_url: str) -> bool:
+    """Check the actual URL host without resolving DNS or contacting the endpoint."""
+    try:
+        parts = urlsplit(base_url.strip())
+        if parts.scheme != "http":
+            return False
+        host = parts.hostname or ""
+    except ValueError:
+        return base_url.strip().lower().startswith("http://")
+    if host.lower() == "localhost":
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return True
 
 
 class _DarkChevronCombo(QComboBox):
@@ -35,19 +68,6 @@ class _DarkChevronCombo(QComboBox):
         p.drawLine(QPointF(cx, cy + 2.0), QPointF(cx + 4.0, cy - 2.0))
         p.end()
 
-from global_rewriter import APP_NAME
-from global_rewriter.config import ApiConfig
-from global_rewriter.llm_client import LLMClient, LLMError
-from global_rewriter.secrets_store import (
-    ENV_VAR_NAME,
-    delete_api_key,
-    get_api_key,
-    mask_api_key,
-    set_api_key,
-)
-from global_rewriter.win32_dpi import apply_win11_dark_rounded
-
-
 @dataclass(frozen=True)
 class ProviderPreset:
     name: str
@@ -59,7 +79,7 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
     ProviderPreset("DeepSeek", "https://api.deepseek.com/v1", ("deepseek-chat", "deepseek-reasoner")),
     ProviderPreset("OpenAI", "https://api.openai.com/v1", ("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o")),
     ProviderPreset(
-        "Google Gemini (OpenAI 兼容)",
+        "gemini",
         "https://generativelanguage.googleapis.com/v1beta/openai",
         ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"),
     ),
@@ -68,8 +88,8 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         "https://openrouter.ai/api/v1",
         ("openai/gpt-4o-mini", "anthropic/claude-3.5-haiku", "google/gemini-2.5-flash"),
     ),
-    ProviderPreset("本地 Ollama", "http://127.0.0.1:11434/v1", ("qwen2.5:7b", "llama3.1:8b")),
-    ProviderPreset("自定义 (OpenAI 兼容)", "", ()),
+    ProviderPreset("ollama", "http://127.0.0.1:11434/v1", ("qwen2.5:7b", "llama3.1:8b")),
+    ProviderPreset("custom_provider", "", ()),
 )
 
 SETTINGS_DARK_QSS = """
@@ -81,6 +101,14 @@ QDialog {
 }
 QLabel, QCheckBox {
     color: #D2D5DC;
+}
+QLabel#HttpWarning {
+    color: #FFD18A;
+    background-color: #412E1B;
+    border: 1px solid #AC712D;
+    border-radius: 6px;
+    padding: 8px;
+    font-size: 13px;
 }
 QLabel#TitleLabel {
     color: #FFFFFF;
@@ -177,13 +205,21 @@ QPushButton#DangerBtn:hover {
 class SettingsDialog(QDialog):
     """Unified dark dialog for switching providers/models, managing API keys, and testing latency."""
 
-    _sig_models_loaded = pyqtSignal(list, str)  # models, error_msg
-    _sig_test_done = pyqtSignal(bool, str)
+    _sig_models_loaded = pyqtSignal(list, object)  # models, error_msg
+    _sig_test_done = pyqtSignal(bool, object)
     open_config_file_requested = pyqtSignal()
 
-    def __init__(self, api_config: ApiConfig, parent=None) -> None:
+    def __init__(
+        self, api_config: ApiConfig, parent=None, *, ui_config: UiConfig | None = None
+    ) -> None:
         super().__init__(parent)
         self._initial_cfg = api_config
+        self._initial_ui = ui_config or UiConfig(ui_language=language_events.preference)
+        self.result_ui_language = self._initial_ui.ui_language
+        self.result_dictionary_language = self._initial_ui.dictionary_language
+        self._last_ui_preference = language_events.preference
+        self._status_message = ""
+        self._form_labels = {}
         self._suppress_preset_sync = False
 
         self.result_base_url = api_config.base_url
@@ -192,11 +228,10 @@ class SettingsDialog(QDialog):
         self.result_online_pronunciation = api_config.online_pronunciation
         self.api_key_changed = False
 
-        self.setWindowTitle(f"{APP_NAME} — 模型与接口设置")
         self.setWindowFlags(
             (self.windowFlags() & ~Qt.WindowContextHelpButtonHint) | Qt.WindowStaysOnTopHint
         )
-        self.setMinimumWidth(490)
+        self.setMinimumWidth(640)
         self.setStyleSheet(SETTINGS_DARK_QSS)
 
         self._sig_models_loaded.connect(self._on_models_loaded)
@@ -204,6 +239,8 @@ class SettingsDialog(QDialog):
 
         self._build_ui()
         self._load_initial_values()
+        self.retranslate()
+        language_events.changed.connect(self.retranslate)
 
         self.winId()
         apply_win11_dark_rounded(int(self.winId()), border_rgb=(55, 57, 62))
@@ -213,26 +250,37 @@ class SettingsDialog(QDialog):
         root.setContentsMargins(20, 18, 20, 16)
         root.setSpacing(12)
 
-        title = QLabel("模型与 API 设置", self)
-        title.setObjectName("TitleLabel")
-        root.addWidget(title)
+        self._title = QLabel("", self)
+        self._title.setObjectName("TitleLabel")
+        root.addWidget(self._title)
 
         form = QFormLayout()
         form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         form.setHorizontalSpacing(12)
         form.setVerticalSpacing(10)
 
+        def add_row(key, field):
+            label = QLabel(self)
+            self._form_labels[key] = label
+            form.addRow(label, field)
+
         # 1. Provider preset
         self._preset_combo = _DarkChevronCombo(self)
         for preset in PROVIDER_PRESETS:
             self._preset_combo.addItem(preset.name, preset)
         self._preset_combo.currentIndexChanged.connect(self._on_preset_changed)
-        form.addRow("服务商预设", self._preset_combo)
+        add_row("provider", self._preset_combo)
 
         # 2. Base URL
         self._base_url_edit = QLineEdit(self)
         self._base_url_edit.setPlaceholderText("https://api.deepseek.com/v1")
-        form.addRow("接口地址", self._base_url_edit)
+        add_row("url", self._base_url_edit)
+        self._http_warning = QLabel(self)
+        self._http_warning.setObjectName("HttpWarning")
+        self._http_warning.setWordWrap(True)
+        self._http_warning.hide()
+        form.addRow(self._http_warning)
+        self._base_url_edit.textChanged.connect(self._update_http_warning)
 
         # 3. Model combobox (editable) + Fetch /models button
         model_row = QHBoxLayout()
@@ -240,13 +288,12 @@ class SettingsDialog(QDialog):
         self._model_combo = _DarkChevronCombo(self)
         self._model_combo.setEditable(True)
         self._model_combo.setInsertPolicy(QComboBox.NoInsert)
-        self._fetch_btn = QPushButton("拉取列表", self)
+        self._fetch_btn = QPushButton("", self)
         self._fetch_btn.setCursor(Qt.PointingHandCursor)
-        self._fetch_btn.setToolTip("从当前接口的 /models 端点动态获取可用模型")
         self._fetch_btn.clicked.connect(self._on_fetch_models)
         model_row.addWidget(self._model_combo, 1)
         model_row.addWidget(self._fetch_btn)
-        form.addRow("模型名称", model_row)
+        add_row("model", model_row)
 
         # 4. API Key (Windows Credential Manager)
         key_col = QVBoxLayout()
@@ -255,12 +302,11 @@ class SettingsDialog(QDialog):
         key_row.setSpacing(6)
         self._key_edit = QLineEdit(self)
         self._key_edit.setEchoMode(QLineEdit.Password)
-        self._key_edit.setPlaceholderText("留空保持现有 Key 不变；粘贴新 Key 将加密存入凭据管理器")
-        self._key_toggle_btn = QPushButton("显示", self)
+        self._key_toggle_btn = QPushButton("", self)
         self._key_toggle_btn.setCheckable(True)
         self._key_toggle_btn.setCursor(Qt.PointingHandCursor)
         self._key_toggle_btn.toggled.connect(self._toggle_key_visibility)
-        self._key_clear_btn = QPushButton("清除", self)
+        self._key_clear_btn = QPushButton("", self)
         self._key_clear_btn.setObjectName("DangerBtn")
         self._key_clear_btn.setCursor(Qt.PointingHandCursor)
         self._key_clear_btn.clicked.connect(self._on_clear_key)
@@ -273,17 +319,20 @@ class SettingsDialog(QDialog):
         self._key_status_label.setWordWrap(True)
         key_col.addLayout(key_row)
         key_col.addWidget(self._key_status_label)
-        form.addRow("API Key", key_col)
+        add_row("key_label", key_col)
 
         # 5. Proxy
         self._proxy_edit = QLineEdit(self)
-        self._proxy_edit.setPlaceholderText("留空自动跟随系统代理 / TUN，或填 http://127.0.0.1:10808")
-        form.addRow("HTTP 代理", self._proxy_edit)
+        add_row("proxy", self._proxy_edit)
 
-        self._online_pronunciation = QCheckBox(
-            "启用在线词典发音（有道音频，关闭后仅用本机 SAPI）", self
-        )
-        self._online_pronunciation.setToolTip("在线发音会将单词发送至 dict.youdao.com")
+        self._ui_language_combo = _DarkChevronCombo(self)
+        self._dictionary_language_combo = _DarkChevronCombo(self)
+        for code in LANGUAGES:
+            self._ui_language_combo.addItem("", code)
+            self._dictionary_language_combo.addItem("", code)
+        add_row("interface", self._ui_language_combo)
+        add_row("definitions", self._dictionary_language_combo)
+        self._online_pronunciation = QCheckBox(self)
         form.addRow(self._online_pronunciation)
 
         root.addLayout(form)
@@ -291,7 +340,7 @@ class SettingsDialog(QDialog):
         # Test connection strip
         test_row = QHBoxLayout()
         test_row.setSpacing(10)
-        self._test_btn = QPushButton("测试连接", self)
+        self._test_btn = QPushButton("", self)
         self._test_btn.setCursor(Qt.PointingHandCursor)
         self._test_btn.clicked.connect(self._on_test_connection)
 
@@ -307,24 +356,24 @@ class SettingsDialog(QDialog):
         # Footer action bar
         footer = QHBoxLayout()
         footer.setSpacing(8)
-        open_cfg_btn = QPushButton("高级配置 (config.toml)", self)
-        open_cfg_btn.setCursor(Qt.PointingHandCursor)
-        open_cfg_btn.clicked.connect(self.open_config_file_requested.emit)
+        self._open_cfg_btn = QPushButton("", self)
+        self._open_cfg_btn.setCursor(Qt.PointingHandCursor)
+        self._open_cfg_btn.clicked.connect(self.open_config_file_requested.emit)
 
-        cancel_btn = QPushButton("取消", self)
-        cancel_btn.setCursor(Qt.PointingHandCursor)
-        cancel_btn.clicked.connect(self.reject)
+        self._cancel_btn = QPushButton("", self)
+        self._cancel_btn.setCursor(Qt.PointingHandCursor)
+        self._cancel_btn.clicked.connect(self.reject)
 
-        save_btn = QPushButton("保存并生效", self)
-        save_btn.setObjectName("PrimaryBtn")
-        save_btn.setCursor(Qt.PointingHandCursor)
-        save_btn.setDefault(True)
-        save_btn.clicked.connect(self._on_save)
+        self._save_btn = QPushButton("", self)
+        self._save_btn.setObjectName("PrimaryBtn")
+        self._save_btn.setCursor(Qt.PointingHandCursor)
+        self._save_btn.setDefault(True)
+        self._save_btn.clicked.connect(self._on_save)
 
-        footer.addWidget(open_cfg_btn)
+        footer.addWidget(self._open_cfg_btn)
         footer.addStretch(1)
-        footer.addWidget(cancel_btn)
-        footer.addWidget(save_btn)
+        footer.addWidget(self._cancel_btn)
+        footer.addWidget(self._save_btn)
         root.addLayout(footer)
 
     def _load_initial_values(self) -> None:
@@ -340,6 +389,8 @@ class SettingsDialog(QDialog):
             self._base_url_edit.setText(cur_url)
             self._proxy_edit.setText(self._initial_cfg.proxy)
             self._online_pronunciation.setChecked(self._initial_cfg.online_pronunciation)
+            self._ui_language_combo.setCurrentIndex(LANGUAGES.index(self.result_ui_language))
+            self._dictionary_language_combo.setCurrentIndex(LANGUAGES.index(self.result_dictionary_language))
 
             self._populate_models(PROVIDER_PRESETS[matched_idx].models, self._initial_cfg.model)
         finally:
@@ -358,21 +409,59 @@ class SettingsDialog(QDialog):
             self._model_combo.addItem(m)
         self._model_combo.setCurrentText(selected.strip() or (seen[0] if seen else ""))
 
+    def _update_http_warning(self, url: str) -> None:
+        self._http_warning.setVisible(needs_http_warning(url))
+
+    def retranslate(self) -> None:
+        self.setWindowTitle(f"{APP_NAME} — {tr('settings')}")
+        self._title.setText(tr("settings"))
+        for key, label in self._form_labels.items():
+            label.setText(tr(key))
+        with QSignalBlocker(self._preset_combo):
+            for index, preset in enumerate(PROVIDER_PRESETS):
+                name = tr(preset.name) if preset.name in ("gemini", "ollama", "custom_provider") else preset.name
+                self._preset_combo.setItemText(index, name)
+        with QSignalBlocker(self._ui_language_combo), QSignalBlocker(self._dictionary_language_combo):
+            for i, code in enumerate(LANGUAGES):
+                name = tr("system") if code == "auto" else STRINGS[code][code]
+                self._ui_language_combo.setItemText(i, name)
+                key = {"auto": "follow", "en": "definitions_en", "zh-CN": "definitions_zh"}[code]
+                self._dictionary_language_combo.setItemText(i, tr(key))
+            if self._ui_language_combo.currentData() == self._last_ui_preference:
+                self._ui_language_combo.setCurrentIndex(LANGUAGES.index(language_events.preference))
+            self._last_ui_preference = language_events.preference
+        self._http_warning.setText(tr("http_warning"))
+        self._http_warning.ensurePolished()
+        content_width = self.minimumWidth() - self.layout().contentsMargins().left() * 2
+        self._http_warning.setMinimumHeight(self._http_warning.heightForWidth(content_width))
+        self._fetch_btn.setText(tr("fetch"))
+        self._fetch_btn.setToolTip(tr("fetch_tip"))
+        self._key_edit.setPlaceholderText(tr("key_keep"))
+        self._key_toggle_btn.setText(tr("hide" if self._key_toggle_btn.isChecked() else "show"))
+        self._key_clear_btn.setText(tr("clear"))
+        self._key_status_label.setText(render(self._key_status))
+        self._proxy_edit.setPlaceholderText(tr("proxy_hint"))
+        self._online_pronunciation.setText(tr("online"))
+        self._online_pronunciation.setToolTip(tr("online_tip"))
+        self._test_btn.setText(tr("test"))
+        self._status_label.setText(render(self._status_message))
+        self._open_cfg_btn.setText(tr("advanced"))
+        self._cancel_btn.setText(tr("cancel"))
+        self._save_btn.setText(tr("apply"))
+
     def _refresh_key_status(self) -> None:
         key, source = get_api_key()
         if source == "env":
-            self._key_status_label.setText(
-                f"当前生效：环境变量 {ENV_VAR_NAME}（{mask_api_key(key)}，优先级高于凭据管理器）"
-            )
+            self._key_status = Message("key_env", name=ENV_VAR_NAME, mask=mask_api_key(key))
         elif source == "keyring":
-            self._key_status_label.setText(
-                f"当前生效：Windows 凭据管理器（{mask_api_key(key)}）— 安全加密存储，绝不写进明文配置"
-            )
+            self._key_status = Message("key_store", mask=mask_api_key(key))
         else:
-            self._key_status_label.setText("当前尚未配置 API Key（本地 Ollama 可留空或填 ollama）")
+            self._key_status = Message("key_local")
+        self._key_status_label.setText(render(self._key_status))
 
     def _set_status(self, message: str, kind: str = "info") -> None:
-        self._status_label.setText(message)
+        self._status_message = message
+        self._status_label.setText(render(message))
         self._status_label.setProperty("kind", kind)
         self._status_label.style().unpolish(self._status_label)
         self._status_label.style().polish(self._status_label)
@@ -390,7 +479,7 @@ class SettingsDialog(QDialog):
 
     def _toggle_key_visibility(self, checked: bool) -> None:
         self._key_edit.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
-        self._key_toggle_btn.setText("隐藏" if checked else "显示")
+        self._key_toggle_btn.setText(tr("hide" if checked else "show"))
 
     def _effective_api_key_for_probe(self) -> str | None:
         typed = self._key_edit.text().strip()
@@ -405,20 +494,20 @@ class SettingsDialog(QDialog):
             self._key_edit.clear()
             self.api_key_changed = True
             self._refresh_key_status()
-            self._set_status("已清除凭据管理器中保存的 API Key。", "info")
-        except Exception as exc:
-            QMessageBox.critical(self, APP_NAME, f"清除失败：{exc}")
+            self._set_status(Message("key_cleared"), "info")
+        except Exception:
+            QMessageBox.critical(self, APP_NAME, tr("key_clear_error"))
 
     def _on_fetch_models(self) -> None:
         base_url = self._base_url_edit.text().strip()
         if not base_url:
-            self._set_status("请先填写接口地址（Base URL）。", "err")
+            self._set_status(Message("need_url"), "err")
             return
         api_key = self._effective_api_key_for_probe()
         proxy = self._proxy_edit.text().strip()
 
         self._fetch_btn.setEnabled(False)
-        self._set_status("正在拉取可用模型列表…", "info")
+        self._set_status(Message("fetching"), "info")
 
         def _worker() -> None:
             try:
@@ -427,7 +516,7 @@ class SettingsDialog(QDialog):
             except LLMError as exc:
                 self._sig_models_loaded.emit([], exc.user_message)
             except Exception:
-                self._sig_models_loaded.emit([], "拉取模型列表失败，请检查地址与网络。")
+                self._sig_models_loaded.emit([], Message("fetch_error"))
 
         threading.Thread(target=_worker, name="GlobalRewriter-Models", daemon=True).start()
 
@@ -437,28 +526,31 @@ class SettingsDialog(QDialog):
             self._set_status(error_msg, "err")
             return
         if not models:
-            self._set_status("接口未返回模型列表，可直接手动输入模型名。", "info")
+            self._set_status(Message("no_models"), "info")
             return
         current = self._model_combo.currentText().strip()
         self._populate_models(models, current if current in models else models[0])
-        self._set_status(f"已拉取 {len(models)} 个可用模型。", "ok")
+        self._set_status(Message("fetched", count=len(models)), "ok")
 
     def _on_test_connection(self) -> None:
         base_url = self._base_url_edit.text().strip()
         model = self._model_combo.currentText().strip()
         if not base_url or not model:
-            self._set_status("请先填写接口地址与模型名称。", "err")
+            self._set_status(Message("need_model"), "err")
             return
         api_key = self._effective_api_key_for_probe()
         proxy = self._proxy_edit.text().strip()
 
         self._test_btn.setEnabled(False)
-        self._set_status("正在测试连接与延迟…", "info")
+        self._set_status(Message("testing"), "info")
 
         def _worker() -> None:
-            ok, msg = LLMClient.test_connection(
-                base_url=base_url, model=model, api_key=api_key, proxy=proxy
-            )
+            try:
+                ok, msg = LLMClient.test_connection(
+                    base_url=base_url, model=model, api_key=api_key, proxy=proxy
+                )
+            except Exception:
+                ok, msg = False, Message("test_error")
             self._sig_test_done.emit(ok, msg)
 
         threading.Thread(target=_worker, name="GlobalRewriter-Ping", daemon=True).start()
@@ -473,10 +565,10 @@ class SettingsDialog(QDialog):
         proxy = self._proxy_edit.text().strip()
 
         if not base_url:
-            QMessageBox.warning(self, APP_NAME, "请填写接口地址（Base URL）。")
+            QMessageBox.warning(self, APP_NAME, tr("need_url"))
             return
         if not model:
-            QMessageBox.warning(self, APP_NAME, "请填写或选择模型名称。")
+            QMessageBox.warning(self, APP_NAME, tr("need_model"))
             return
 
         new_key = self._key_edit.text().strip()
@@ -484,12 +576,14 @@ class SettingsDialog(QDialog):
             try:
                 set_api_key(new_key)
                 self.api_key_changed = True
-            except Exception as exc:
-                QMessageBox.critical(self, APP_NAME, f"保存 API Key 失败：{exc}")
+            except Exception:
+                QMessageBox.critical(self, APP_NAME, tr("key_save_error"))
                 return
 
         self.result_base_url = base_url
         self.result_model = model
         self.result_proxy = proxy
         self.result_online_pronunciation = self._online_pronunciation.isChecked()
+        self.result_ui_language = self._ui_language_combo.currentData()
+        self.result_dictionary_language = self._dictionary_language_combo.currentData()
         self.accept()

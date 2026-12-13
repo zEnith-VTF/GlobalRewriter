@@ -8,7 +8,7 @@ import math
 import re
 from ctypes import wintypes
 
-from PyQt5.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QSignalBlocker, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QComboBox,
@@ -23,6 +23,8 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 
+from global_rewriter.i18n import Message, language_events, render, tr
+from global_rewriter.language import target_id, target_label
 from global_rewriter.diff_view import render_inline_diff_html
 from global_rewriter.prompts import WRITE_TONES
 from global_rewriter.win32_dpi import (
@@ -473,7 +475,7 @@ QComboBox {
     color: #F2F3F5;
     border: 1px solid #404248;
     border-radius: 7px;
-    padding: 5px 28px 5px 12px;
+    padding: 5px 4px 5px 10px;
     min-height: 24px;
     font-size: 13px;
     font-weight: 500;
@@ -667,7 +669,7 @@ class PopupWindow(QWidget):
         self,
         target_languages: tuple[str, ...],
         initial_tab: str = "translate",
-        initial_target_lang: str = "自动 (中↔英)",
+        initial_target_lang: str = "auto",
         initial_tone: str = "idiomatic",
         initial_width: int = 430,
         initial_height: int = 320,
@@ -680,6 +682,10 @@ class PopupWindow(QWidget):
         self._diff_enabled = False
         self._is_favorite = False
         self._source_text = ""
+        self._direction = ("zh", "en")
+        self._write_hint = Message("rewrite")
+        self._status_text = ""
+        self._error_text = ""
         self._current_output = ""
         self._drag_offset: QPoint | None = None
         self._resize_edges: int = 0
@@ -703,6 +709,8 @@ class PopupWindow(QWidget):
         self._copy_feedback_timer = QTimer(self)
         self._copy_feedback_timer.setSingleShot(True)
         self._copy_feedback_timer.timeout.connect(self._reset_copy_btn_label)
+        self.retranslate()
+        language_events.changed.connect(self.retranslate)
 
         self.winId()
         apply_win11_dark_rounded(int(self.winId()), border_rgb=(55, 57, 62))
@@ -729,14 +737,14 @@ class PopupWindow(QWidget):
         tab_box_layout.setContentsMargins(3, 3, 3, 3)
         tab_box_layout.setSpacing(3)
 
-        self._tab_translate_btn = QPushButton(" 翻译", tab_box)
+        self._tab_translate_btn = QPushButton("", tab_box)
         self._tab_translate_btn.setObjectName("SegTabBtn")
         self._tab_translate_btn.setIcon(_make_vector_icon(_draw_translate_icon, 15, "#F2F3F5"))
         self._tab_translate_btn.setIconSize(QSize(15, 15))
         self._tab_translate_btn.setCursor(Qt.PointingHandCursor)
         self._tab_translate_btn.clicked.connect(lambda: self._switch_tab("translate"))
 
-        self._tab_write_btn = QPushButton(" 写作", tab_box)
+        self._tab_write_btn = QPushButton("", tab_box)
         self._tab_write_btn.setObjectName("SegTabBtn")
         self._tab_write_btn.setIcon(_make_vector_icon(_draw_write_icon, 15, "#F2F3F5"))
         self._tab_write_btn.setIconSize(QSize(15, 15))
@@ -751,7 +759,6 @@ class PopupWindow(QWidget):
         self._settings_btn.setIcon(_make_vector_icon(_draw_gear_icon, 16, "#B8BCC4"))
         self._settings_btn.setIconSize(QSize(16, 16))
         self._settings_btn.setCursor(Qt.PointingHandCursor)
-        self._settings_btn.setToolTip("模型与接口设置")
         self._settings_btn.clicked.connect(self.open_settings_requested.emit)
 
         self._close_btn = QPushButton(self._header)
@@ -759,7 +766,6 @@ class PopupWindow(QWidget):
         self._close_btn.setIcon(_make_vector_icon(_draw_close_icon, 15, "#B8BCC4"))
         self._close_btn.setIconSize(QSize(15, 15))
         self._close_btn.setCursor(Qt.PointingHandCursor)
-        self._close_btn.setToolTip("关闭 (Esc)")
         self._close_btn.clicked.connect(self.close_popup)
 
         header_layout.addWidget(tab_box)
@@ -774,20 +780,22 @@ class PopupWindow(QWidget):
         toolbar_layout.setSpacing(10)
 
         self._target_lang_combo = _ChevronComboBox(self)
+        self._target_lang_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self._target_lang_combo.setMinimumWidth(122)
         self._populate_target_languages(target_languages, initial_target_lang)
         self._target_lang_combo.currentIndexChanged.connect(self._on_option_changed)
 
-        self._direction_badge = QLabel("中文 → English", self)
+        self._direction_badge = QLabel("", self)
         self._direction_badge.setObjectName("DirectionHint")
 
         self._tone_combo = _ChevronComboBox(self)
-        for tone_key, tone_label in WRITE_TONES:
-            self._tone_combo.addItem(f"语气：{tone_label}", tone_key)
+        self._tone_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+        for tone_key in WRITE_TONES:
+            self._tone_combo.addItem(tr(f"tone_{tone_key}"), tone_key)
         self.set_write_tone(initial_tone, trigger=False)
         self._tone_combo.currentIndexChanged.connect(self._on_option_changed)
 
-        self._write_hint_badge = QLabel("中→英改写", self)
+        self._write_hint_badge = QLabel("", self)
         self._write_hint_badge.setObjectName("DirectionHint")
 
         # Dictionary-only micro controls (pronunciation + favorite star)
@@ -796,21 +804,19 @@ class PopupWindow(QWidget):
         self._star_icon_on = _make_vector_icon(_draw_star_icon(True), 15, "#F59E0B")
         self._diff_icon = _make_vector_icon(_draw_diff_icon, 14, "#CFD3DA")
 
-        self._us_audio_btn = QPushButton(" 美", self)
+        self._us_audio_btn = QPushButton("", self)
         self._us_audio_btn.setObjectName("MiniPillBtn")
         self._us_audio_btn.setIcon(self._speaker_icon)
         self._us_audio_btn.setIconSize(QSize(14, 14))
         self._us_audio_btn.setCursor(Qt.PointingHandCursor)
-        self._us_audio_btn.setToolTip("朗读美式发音")
         self._us_audio_btn.clicked.connect(lambda: self.pronounce_requested.emit("us"))
         self._us_audio_btn.hide()
 
-        self._uk_audio_btn = QPushButton(" 英", self)
+        self._uk_audio_btn = QPushButton("", self)
         self._uk_audio_btn.setObjectName("MiniPillBtn")
         self._uk_audio_btn.setIcon(self._speaker_icon)
         self._uk_audio_btn.setIconSize(QSize(14, 14))
         self._uk_audio_btn.setCursor(Qt.PointingHandCursor)
-        self._uk_audio_btn.setToolTip("朗读英式发音")
         self._uk_audio_btn.clicked.connect(lambda: self.pronounce_requested.emit("uk"))
         self._uk_audio_btn.hide()
 
@@ -819,18 +825,16 @@ class PopupWindow(QWidget):
         self._star_btn.setIcon(self._star_icon_off)
         self._star_btn.setIconSize(QSize(15, 15))
         self._star_btn.setCursor(Qt.PointingHandCursor)
-        self._star_btn.setToolTip("收藏到生词本")
         self._star_btn.clicked.connect(self._on_star_clicked)
         self._star_btn.hide()
 
         # Write-only Diff comparison toggle
-        self._diff_btn = QPushButton(" 对比", self)
+        self._diff_btn = QPushButton("", self)
         self._diff_btn.setObjectName("MiniPillBtn")
         self._diff_btn.setIcon(self._diff_icon)
         self._diff_btn.setIconSize(QSize(14, 14))
         self._diff_btn.setCheckable(True)
         self._diff_btn.setCursor(Qt.PointingHandCursor)
-        self._diff_btn.setToolTip("高亮对比原文与改写差异")
         self._diff_btn.toggled.connect(self._on_diff_toggled)
 
         toolbar_layout.addWidget(self._target_lang_combo)
@@ -848,9 +852,6 @@ class PopupWindow(QWidget):
         self._custom_instruction_edit = QLineEdit(self)
         self._custom_instruction_edit.setObjectName("CustomInstructionInput")
         self._custom_instruction_edit.setClearButtonEnabled(True)
-        self._custom_instruction_edit.setPlaceholderText(
-            "临时改写指令，如：精简一半 / 更委婉 / 改成邮件开头（回车生效）"
-        )
         self._custom_instruction_edit.returnPressed.connect(self._on_custom_instruction_submit)
         root_layout.addWidget(self._custom_instruction_edit)
 
@@ -867,7 +868,7 @@ class PopupWindow(QWidget):
         self._error_label = QLabel("", self._error_banner)
         self._error_label.setObjectName("ErrorText")
         self._error_label.setWordWrap(True)
-        self._error_key_btn = QPushButton("设置 API Key", self._error_banner)
+        self._error_key_btn = QPushButton("", self._error_banner)
         self._error_key_btn.setObjectName("InlineActionBtn")
         self._error_key_btn.setCursor(Qt.PointingHandCursor)
         self._error_key_btn.clicked.connect(self.configure_key_requested.emit)
@@ -901,14 +902,14 @@ class PopupWindow(QWidget):
         self._replace_icon_on = _make_vector_icon(_draw_replace_icon, 15, "#EAECEF")
         self._replace_icon_off = _make_vector_icon(_draw_replace_icon, 15, "#62656C")
 
-        self._copy_btn = QPushButton(" 复制", self)
+        self._copy_btn = QPushButton("", self)
         self._copy_btn.setObjectName("FooterBtn")
         self._copy_btn.setIcon(self._copy_icon_normal)
         self._copy_btn.setIconSize(QSize(15, 15))
         self._copy_btn.setCursor(Qt.PointingHandCursor)
         self._copy_btn.clicked.connect(self._on_copy_clicked)
 
-        self._regen_btn = QPushButton(" 重新生成", self)
+        self._regen_btn = QPushButton("", self)
         self._regen_btn.setObjectName("FooterBtn")
         self._regen_btn.setIcon(self._regen_icon)
         self._regen_btn.setIconSize(QSize(15, 15))
@@ -918,7 +919,7 @@ class PopupWindow(QWidget):
         self._status_label = QLabel("", self)
         self._status_label.setObjectName("StatusHint")
 
-        self._replace_btn = QPushButton(" 替换", self)
+        self._replace_btn = QPushButton("", self)
         self._replace_btn.setObjectName("ReplaceBtn")
         self._replace_btn.setIcon(self._replace_icon_on)
         self._replace_btn.setIconSize(QSize(15, 15))
@@ -968,9 +969,9 @@ class PopupWindow(QWidget):
         self._suppress_option_events = True
         try:
             self._target_lang_combo.clear()
-            for lang in languages:
-                self._target_lang_combo.addItem(lang, lang)
-            idx = self._target_lang_combo.findData(selected)
+            for code in dict.fromkeys(target_id(lang) for lang in languages):
+                self._target_lang_combo.addItem(target_label(code), code)
+            idx = self._target_lang_combo.findData(target_id(selected))
             if idx < 0:
                 idx = 0
             self._target_lang_combo.setCurrentIndex(idx)
@@ -987,7 +988,7 @@ class PopupWindow(QWidget):
 
     @property
     def current_target_language(self) -> str:
-        return str(self._target_lang_combo.currentData() or "自动 (中↔英)")
+        return str(self._target_lang_combo.currentData() or "auto")
 
     @property
     def current_write_tone(self) -> str:
@@ -1009,7 +1010,7 @@ class PopupWindow(QWidget):
     def set_favorite_state(self, is_favorite: bool) -> None:
         self._is_favorite = is_favorite
         self._star_btn.setIcon(self._star_icon_on if is_favorite else self._star_icon_off)
-        self._star_btn.setToolTip("已收藏（点击取消）" if is_favorite else "收藏到生词本")
+        self._star_btn.setToolTip(tr("unstar" if is_favorite else "star"))
 
     def _update_dict_controls_visibility(self) -> None:
         show_dict = self._active_tab == "translate" and self._is_word_lookup
@@ -1032,6 +1033,7 @@ class PopupWindow(QWidget):
         self._diff_btn.setVisible(not is_tr)
         self._custom_instruction_edit.setVisible(not is_tr)
         self._update_dict_controls_visibility()
+        self._fit_controls()
 
     def _on_diff_toggled(self, checked: bool) -> None:
         self._diff_enabled = checked
@@ -1095,11 +1097,11 @@ class PopupWindow(QWidget):
         if not text:
             return
         self.copy_requested.emit(text)
-        self._copy_btn.setText(" 已复制")
+        self._copy_btn.setText(" " + tr("copied"))
         self._copy_feedback_timer.start(1400)
 
     def _reset_copy_btn_label(self) -> None:
-        self._copy_btn.setText(" 复制")
+        self._copy_btn.setText(" " + tr("copy"))
 
     def _on_replace_clicked(self) -> None:
         if not self._is_editable or self._is_streaming:
@@ -1122,9 +1124,24 @@ class PopupWindow(QWidget):
             self._replace_icon_on if can_replace else self._replace_icon_off
         )
         if not self._is_editable:
-            self._replace_btn.setToolTip("原窗口为只读区域，无法直接替换，请使用复制")
+            self._replace_btn.setToolTip(tr("readonly_tip"))
         else:
-            self._replace_btn.setToolTip("替换原文 (Ctrl+Enter)")
+            self._replace_btn.setToolTip(tr("replace_tip"))
+
+        self._fit_controls()
+
+    def _fit_controls(self) -> None:
+        # Reserve space for localized text as well as the custom combo chevrons.
+        for combo in (self._target_lang_combo, self._tone_combo):
+            metrics = combo.fontMetrics()
+            longest = max(
+                (metrics.horizontalAdvance(combo.itemText(i)) for i in range(combo.count())),
+                default=0,
+            )
+            combo.setMinimumWidth(max(122, min(260, longest + 48)))
+        self.layout().invalidate()
+        self.layout().activate()
+        self.setMinimumWidth(max(360, self.layout().minimumSize().width()))
 
     def open_for_selection(
         self,
@@ -1143,7 +1160,7 @@ class PopupWindow(QWidget):
         self._error_banner.hide()
         self._output_view.clear()
         self._reset_copy_btn_label()
-        self._status_label.setText("")
+        self._set_status("")
 
         self._refresh_tab_visuals()
         self._update_button_states()
@@ -1172,13 +1189,56 @@ class PopupWindow(QWidget):
 
     def set_context_badges(
         self,
-        translate_direction: str | None = None,
+        translate_direction: tuple[str, str] | None = None,
         write_hint: str | None = None,
     ) -> None:
         if translate_direction is not None:
-            self._direction_badge.setText(translate_direction)
+            self._direction = translate_direction
         if write_hint is not None:
-            self._write_hint_badge.setText(write_hint)
+            self._write_hint = write_hint
+        source, target = self._direction
+        if source == "dictionary":
+            direction = tr("dictionary_en" if target == "en" else "dictionary_zh")
+        else:
+            direction = f"{target_label(source)} → {target_label(target)}"
+        self._direction_badge.setText(direction)
+        self._write_hint_badge.setText(render(self._write_hint))
+
+    def retranslate(self) -> None:
+        # Never reopen the selection or touch the document during a UI language change.
+        scroll = self._output_view.verticalScrollBar()
+        position = scroll.value()
+        for button, key in (
+            (self._tab_translate_btn, "translate"), (self._tab_write_btn, "write"),
+            (self._us_audio_btn, "us"), (self._uk_audio_btn, "uk"),
+            (self._diff_btn, "diff"), (self._regen_btn, "regen"),
+            (self._copy_btn, "copied" if self._copy_feedback_timer.isActive() else "copy"),
+            (self._replace_btn, "replace"),
+        ):
+            button.setText(" " + tr(key))
+        self._settings_btn.setToolTip(tr("settings"))
+        self._close_btn.setToolTip(tr("close"))
+        self._us_audio_btn.setToolTip(tr("us_tip"))
+        self._uk_audio_btn.setToolTip(tr("uk_tip"))
+        self._diff_btn.setToolTip(tr("diff_tip"))
+        self._custom_instruction_edit.setPlaceholderText(tr("instruction"))
+        self._error_key_btn.setText(tr("set_key"))
+        self._error_label.setText(render(self._error_text))
+        self._status_label.setText(render(self._status_text))
+        with QSignalBlocker(self._target_lang_combo), QSignalBlocker(self._tone_combo):
+            for i in range(self._target_lang_combo.count()):
+                code = self._target_lang_combo.itemData(i)
+                self._target_lang_combo.setItemText(i, target_label(code))
+            for i, tone in enumerate(WRITE_TONES):
+                self._tone_combo.setItemText(i, tr(f"tone_{tone}"))
+        self.set_context_badges()
+        self.set_favorite_state(self._is_favorite)
+        self._update_button_states()
+        scroll.setValue(position)
+
+    def _set_status(self, text: str) -> None:
+        self._status_text = text
+        self._status_label.setText(render(text))
 
     def _render_output_view(self, scroll_to_bottom: bool = False) -> None:
         sb = self._output_view.verticalScrollBar()
@@ -1202,7 +1262,7 @@ class PopupWindow(QWidget):
         self._current_output = ""
         self._error_banner.hide()
         self._output_view.clear()
-        self._status_label.setText("")
+        self._set_status("")
         self._update_dict_controls_visibility()
         self._position_overlays()
         self._spinner.start()
@@ -1223,7 +1283,7 @@ class PopupWindow(QWidget):
         self._current_output = full_text
         self._update_dict_controls_visibility()
         self._render_output_view(scroll_to_bottom=False)
-        self._status_label.setText("只读" if not self._is_editable else f"{elapsed_s:.1f}s")
+        self._set_status(Message("readonly") if not self._is_editable else f"{elapsed_s:.1f}s")
         self._update_button_states()
 
     def show_cached_result(
@@ -1240,18 +1300,19 @@ class PopupWindow(QWidget):
         self._update_dict_controls_visibility()
         self._render_output_view(scroll_to_bottom=False)
         if status_text is not None:
-            self._status_label.setText(status_text)
+            self._set_status(status_text)
         else:
-            self._status_label.setText("只读" if not self._is_editable else "")
+            self._set_status(Message("readonly") if not self._is_editable else "")
         self._update_button_states()
 
     def show_error(self, message: str, show_key_button: bool = False) -> None:
         self._spinner.stop()
         self._is_streaming = False
-        self._error_label.setText(message)
+        self._error_text = message
+        self._error_label.setText(render(message))
         self._error_key_btn.setVisible(show_key_button)
         self._error_banner.show()
-        self._status_label.setText("")
+        self._set_status("")
         self._update_button_states()
 
     def close_popup(self) -> None:

@@ -6,12 +6,13 @@ import logging
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QFileDialog
 
+from global_rewriter.i18n import Message, render, set_language, tr
 from global_rewriter import APP_NAME
 from global_rewriter.autostart import is_autostart_enabled, set_autostart_enabled
 from global_rewriter.clipboard_win import ClipboardManager
@@ -24,6 +25,7 @@ from global_rewriter.config import (
     load_state,
     save_state,
     update_api_settings_in_config,
+    update_ui_settings_in_config,
 )
 from global_rewriter.dict_store import DictionaryStore
 from global_rewriter.llm_client import LLMClient, LLMError
@@ -162,10 +164,10 @@ class AppController(QObject):
     _sig_hotkey = pyqtSignal(str)
     _sig_probe_ready = pyqtSignal(int, object)
     _sig_stream_chunk = pyqtSignal(int, str)
-    _sig_stream_done = pyqtSignal(int, str, float, str)
-    _sig_stream_error = pyqtSignal(int, str, str)
+    _sig_stream_done = pyqtSignal(int, str, float, object)
+    _sig_stream_error = pyqtSignal(int, str, object)
     _sig_hotkey_busy = pyqtSignal(bool, int, int, str)
-    _sig_notify = pyqtSignal(str, str, bool)
+    _sig_notify = pyqtSignal(object, object, bool)
 
     def __init__(
         self,
@@ -181,6 +183,7 @@ class AppController(QObject):
         self._state_path = state_path or get_state_path()
 
         self._config, startup_warnings = load_config(self._config_path)
+        set_language(self._config.ui.ui_language)
         self._state: UiState = load_state(self._state_path)
 
         self._llm = llm_client or LLMClient(self._config.api)
@@ -253,6 +256,7 @@ class AppController(QObject):
             autostart_enabled=is_autostart_enabled(),
             double_click_translate=self.double_click_auto_translate,
         )
+        self._tray.language_requested.connect(self._on_language_requested)
         self._tray.set_vocab_count(self._dict_store.favorite_count())
         self._tray.mode_changed.connect(self._on_mode_changed)
         self._tray.floating_toggled.connect(self._on_floating_toggled)
@@ -286,9 +290,9 @@ class AppController(QObject):
 
         # Surface startup warnings / hotkey conflicts / missing API key hint
         if conflicts:
-            msg = "\n".join(conflicts)
-            logger.warning("Hotkey registration conflicts: %s", msg)
-            self._tray.notify(f"{APP_NAME} — 快捷键冲突", msg, is_error=True)
+            msg = "\n".join(map(render, conflicts))
+            logger.warning("Hotkey registration conflicts: %d", len(conflicts))
+            self._tray.notify(f"{APP_NAME} — {tr('hotkey_conflict')}", msg, is_error=True)
         elif startup_warnings:
             self._tray.notify(APP_NAME, startup_warnings[0], is_error=True)
         else:
@@ -296,7 +300,7 @@ class AppController(QObject):
             if not api_key:
                 self._tray.notify(
                     APP_NAME,
-                    "已启动。首次使用请右键托盘图标「设置 API Key」或配置环境变量 REWRITER_API_KEY。",
+                    tr("started"),
                     is_error=False,
                 )
 
@@ -337,6 +341,8 @@ class AppController(QObject):
     # --- Floating Icon Selection Flow ---
 
     def _on_popup_outside_click_main(self) -> None:
+        if self._tray.is_tray_interaction():
+            return
         # Close open popup cleanly on outside click (DeepL behavior) WITHOUT canceling
         # any new drag-selection that started with that outside click!
         if self._popup.isVisible():
@@ -539,15 +545,14 @@ class AppController(QObject):
                 target_lang,
                 self._config.prompts,
                 prefer_word_lookup=use_word_lookup,
+                dictionary_language=self._config.ui.dictionary_language,
             )
-            is_dict_card = src_label == "词典"
-            self._popup.set_context_badges(
-                translate_direction="英汉词典" if is_dict_card else f"{src_label} → {resolved_target}"
-            )
+            is_dict_card = src_label == "dictionary"
+            self._popup.set_context_badges(translate_direction=(src_label, resolved_target))
             if is_dict_card:
                 self._popup.set_favorite_state(self._dict_store.is_favorite(ctx.text))
-            cache_key = ("translate", f"{src_label}:{resolved_target}")
-            mode_tag = f"popup:translate:{resolved_target}"
+            cache_key = ("dictionary" if is_dict_card else "translate", resolved_target)
+            mode_tag = "popup:dictionary" if is_dict_card else "popup:translate"
         else:
             custom_inst = self._popup.current_custom_instruction
             system_prompt, mode_hint = build_write_prompt(
@@ -570,11 +575,11 @@ class AppController(QObject):
 
         # Persistent local dictionary cache: instant 0ms & 0-token lookup for previously queried words!
         if is_dict_card and not force_refresh:
-            persisted = self._dict_store.get_cached(ctx.text)
+            persisted = self._dict_store.get_cached(ctx.text, resolved_target)
             if persisted:
                 self._popup_cache[cache_key] = persisted
                 self._popup.show_cached_result(
-                    persisted, is_word_lookup=True, status_text="本地缓存"
+                    persisted, is_word_lookup=True, status_text=Message("cached")
                 )
                 return
 
@@ -585,7 +590,6 @@ class AppController(QObject):
         self._popup.begin_streaming(is_word_lookup=is_dict_card)
 
         source_text = ctx.text.strip() if is_dict_card else ctx.text
-        cache_key_str = f"{cache_key[0]}::{cache_key[1]}"
 
         def _stream_worker() -> None:
             t0 = time.perf_counter()
@@ -600,13 +604,13 @@ class AppController(QObject):
                     mode_tag=mode_tag,
                 )
                 elapsed = time.perf_counter() - t0
-                self._sig_stream_done.emit(req_id, full_text, elapsed, cache_key_str)
+                self._sig_stream_done.emit(req_id, full_text, elapsed, cache_key)
             except LLMError as exc:
                 if exc.code == "cancelled":
                     return
                 self._sig_stream_error.emit(req_id, exc.code, exc.user_message)
             except Exception:
-                self._sig_stream_error.emit(req_id, "unknown", "生成时出现未知异常，请稍后重试。")
+                self._sig_stream_error.emit(req_id, "unknown", Message("generate_error"))
 
         threading.Thread(
             target=_stream_worker, name="GlobalRewriter-Stream", daemon=True
@@ -618,19 +622,15 @@ class AppController(QObject):
         self._popup.append_stream_chunk(chunk)
 
     def _on_stream_done_main(
-        self, req_id: int, full_text: str, elapsed_s: float, cache_key_str: str
+        self, req_id: int, full_text: str, elapsed_s: float, cache_key: tuple[str, str]
     ) -> None:
         if req_id != self._popup_req_id:
             return
-        if "::" in cache_key_str:
-            k0, k1 = cache_key_str.split("::", 1)
-            self._popup_cache[(k0, k1)] = full_text
-            if (
-                k0 == "translate"
-                and k1.startswith("词典:")
-                and self._active_selection is not None
-            ):
-                self._dict_store.put_cached(self._active_selection.text, full_text)
+        self._popup_cache[cache_key] = full_text
+        kind, target = cache_key
+        if kind == "dictionary" and self._active_selection is not None:
+            # A language switch during streaming must not relabel this result.
+            self._dict_store.put_cached(self._active_selection.text, full_text, target)
         if self._popup.isVisible():
             self._popup.finish_streaming(full_text, elapsed_s)
 
@@ -645,8 +645,8 @@ class AppController(QObject):
         try:
             # Explicit user Copy SHOULD appear in Windows Clipboard History (Win+V).
             self._clipboard.write_text(text, exclude_from_history=False)
-        except Exception as exc:
-            self._tray.notify(APP_NAME, f"复制失败：{exc}", is_error=True)
+        except Exception:
+            self._tray.notify(APP_NAME, tr("copy_error"), is_error=True)
 
     def _on_popup_replace(self, replacement_text: str) -> None:
         ctx = self._active_selection
@@ -661,7 +661,7 @@ class AppController(QObject):
                 if not self._uia.verify_selection_intact(ctx.root_hwnd):
                     self._sig_notify.emit(
                         APP_NAME,
-                        "原窗口选区已失效，未执行替换（可重新划词或使用复制）。",
+                        Message("selection_lost"),
                         True,
                     )
                     return
@@ -676,7 +676,7 @@ class AppController(QObject):
                 )
             except Exception as exc:
                 logger.warning("Popup replace failed: %s", type(exc).__name__)
-                self._sig_notify.emit(APP_NAME, "替换失败，请重试或使用复制。", True)
+                self._sig_notify.emit(APP_NAME, Message("replace_error"), True)
 
         threading.Thread(
             target=_replace_worker, name="GlobalRewriter-Replace", daemon=True
@@ -738,18 +738,18 @@ class AppController(QObject):
         # Step 1-2: Backup -> Clear -> Ctrl+C -> wait <= 500ms -> Read -> Restore immediately.
         selected_text, _ = self._clipboard.copy_selection(send_ctrl_c, timeout_ms=500)
         if not selected_text or not selected_text.strip():
-            self._sig_notify.emit(APP_NAME, "未选中文本", False)
+            self._sig_notify.emit(APP_NAME, Message("no_text"), False)
             return
 
         max_chars = self._config.floating_icon.max_selection_chars
         if len(selected_text) > max_chars:
             self._sig_notify.emit(
-                APP_NAME, f"选中文本超过 {max_chars} 字上限，已跳过。", True
+                APP_NAME, Message("too_long", limit=max_chars), True
             )
             return
 
         cx, cy = get_cursor_physical_pos()
-        self._sig_hotkey_busy.emit(True, cx, cy, "改写中")
+        self._sig_hotkey_busy.emit(True, cx, cy, "")
 
         try:
             api_key, _ = get_api_key()
@@ -763,12 +763,12 @@ class AppController(QObject):
         except LLMError as exc:
             # Failure: DO NOT touch original text! Clipboard is already restored.
             self._sig_hotkey_busy.emit(False, 0, 0, "")
-            self._sig_notify.emit(f"{APP_NAME} — 改写失败", exc.user_message, True)
+            self._sig_notify.emit(Message("rewrite_failed"), exc.user_message, True)
             return
         except Exception:
             self._sig_hotkey_busy.emit(False, 0, 0, "")
             self._sig_notify.emit(
-                f"{APP_NAME} — 改写失败", "发生未知错误，原文未改动。", True
+                Message("rewrite_failed"), Message("rewrite_error"), True
             )
             return
 
@@ -791,7 +791,7 @@ class AppController(QObject):
         except Exception as exc:
             logger.warning("Hotkey paste failed: %s", type(exc).__name__)
             self._sig_notify.emit(
-                f"{APP_NAME} — 替换失败", "粘贴替换时出错，请重试。", True
+                Message("replace_failed"), Message("paste_error"), True
             )
         finally:
             self._sig_hotkey_busy.emit(False, 0, 0, "")
@@ -816,7 +816,7 @@ class AppController(QObject):
             return
         record = self._last_undo
         if record is None:
-            self._sig_notify.emit(APP_NAME, "没有可撤销的替换记录。", False)
+            self._sig_notify.emit(APP_NAME, Message("no_undo"), False)
             return
 
         cur_root = get_root_hwnd(int(user32.GetForegroundWindow() or 0))
@@ -838,7 +838,7 @@ class AppController(QObject):
             else:
                 self._sig_notify.emit(
                     APP_NAME,
-                    "请切回原窗口（或选中替换后的文字）再按撤销快捷键。",
+                    Message("undo_focus"),
                     False,
                 )
                 return
@@ -847,20 +847,22 @@ class AppController(QObject):
             logger.info("Undo restored original text (chars=%d)", len(record.original_text))
         except Exception as exc:
             logger.warning("Undo failed: %s", type(exc).__name__)
-            self._sig_notify.emit(APP_NAME, "撤销失败，请尝试 Ctrl+Z。", True)
+            self._sig_notify.emit(APP_NAME, Message("undo_error"), True)
 
     def _on_hotkey_busy_main(
         self, busy: bool, phys_x: int, phys_y: int, label: str
     ) -> None:
         if busy:
             self._tray.set_status("busy")
-            self._status_pill.show_busy(phys_x, phys_y, label or "改写中")
+            self._status_pill.show_busy(phys_x, phys_y, label)
         else:
             self._status_pill.dismiss()
             self._tray.set_status("paused" if self._paused else "idle")
 
     def _on_notify_main(self, title: str, message: str, is_error: bool) -> None:
-        self._tray.notify(title, message, is_error=is_error)
+        if isinstance(title, Message):
+            title = f"{APP_NAME} — {render(title)}"
+        self._tray.notify(title, render(message), is_error=is_error)
 
     # --- Tray Menu Handlers ---
 
@@ -923,16 +925,16 @@ class AppController(QObject):
         if self._dict_store.favorite_count() == 0:
             self._tray.notify(
                 APP_NAME,
-                "单词本目前为空，在网页双击英文单词后点 ☆ 即可收藏。",
+                tr("vocab_empty"),
                 is_error=False,
             )
             return
-        default_name = str(Path.home() / "Desktop" / "GlobalRewriter_单词本.md")
+        default_name = str(Path.home() / "Desktop" / tr("vocab_file"))
         file_path, _ = QFileDialog.getSaveFileName(
             None,
-            f"{APP_NAME} — 导出单词本",
+            f"{APP_NAME} — {tr('export_title')}",
             default_name,
-            "Markdown (*.md);;CSV 表格 (*.csv);;Anki 导入文本 (*.tsv)",
+            tr("filters"),
         )
         if not file_path:
             return
@@ -940,14 +942,25 @@ class AppController(QObject):
             count = self._dict_store.export_favorites(Path(file_path))
             self._tray.notify(
                 APP_NAME,
-                f"已导出 {count} 个生词到 {Path(file_path).name}",
+                tr("exported", count=count, name=Path(file_path).name),
                 is_error=False,
             )
-        except Exception as exc:
-            self._tray.notify(APP_NAME, f"导出失败：{exc}", is_error=True)
+        except Exception:
+            self._tray.notify(APP_NAME, tr("export_error"), is_error=True)
+
+    def _on_language_requested(self, preference: str) -> None:
+        try:
+            update_ui_settings_in_config(preference, config_path=self._config_path)
+        except (OSError, ValueError):
+            self._tray.retranslate()
+            self._tray.notify(APP_NAME, tr("save_error"), is_error=True)
+            return
+        ui = replace(self._config.ui, ui_language=preference)
+        self._config = replace(self._config, ui=ui)
+        set_language(preference)
 
     def _on_open_settings(self) -> None:
-        dlg = SettingsDialog(self._config.api)
+        dlg = SettingsDialog(self._config.api, ui_config=self._config.ui)
         dlg.open_config_file_requested.connect(self._on_open_config)
         if dlg.exec_() == dlg.Accepted:
             try:
@@ -957,21 +970,29 @@ class AppController(QObject):
                     proxy=dlg.result_proxy,
                     config_path=self._config_path,
                     online_pronunciation=dlg.result_online_pronunciation,
+                    ui_language=dlg.result_ui_language,
+                    dictionary_language=dlg.result_dictionary_language,
                 )
-            except Exception as exc:
-                self._tray.notify(APP_NAME, f"保存配置失败：{exc}", is_error=True)
+            except Exception:
+                self._tray.notify(APP_NAME, tr("save_error"), is_error=True)
                 return
 
             new_cfg, _ = load_config(self._config_path)
+            api_changed = new_cfg.api != self._config.api
+            language_changed = new_cfg.ui != self._config.ui
             self._config = new_cfg
-            self._llm.update_config(new_cfg.api)
+            set_language(new_cfg.ui.ui_language)
+            if api_changed:
+                self._llm.update_config(new_cfg.api)
             self._tray.notify(
                 APP_NAME,
-                f"设置已生效：当前模型 {new_cfg.api.model}",
+                tr("saved", model=new_cfg.api.model),
                 is_error=False,
             )
-            if self._popup.isVisible() and (
-                self._last_popup_had_key_error or dlg.api_key_changed
+            if (
+                self._popup.isVisible()
+                and not language_changed
+                and (self._last_popup_had_key_error or dlg.api_key_changed)
             ):
                 self._start_popup_generation(
                     self._popup.active_tab,
@@ -983,13 +1004,15 @@ class AppController(QObject):
     def _on_open_config(self) -> None:
         try:
             os.startfile(str(self._config_path))
-        except Exception as exc:
-            self._tray.notify(APP_NAME, f"无法打开配置文件：{exc}", is_error=True)
+        except Exception:
+            self._tray.notify(APP_NAME, tr("open_error"), is_error=True)
 
     def _on_reload_config(self) -> None:
         new_cfg, warnings = load_config(self._config_path)
+        if new_cfg.api != self._config.api:
+            self._llm.update_config(new_cfg.api)
         self._config = new_cfg
-        self._llm.update_config(new_cfg.api)
+        set_language(new_cfg.ui.ui_language)
         self._floating_icon.set_auto_hide_ms(new_cfg.floating_icon.auto_hide_ms)
         self._popup.update_target_languages(new_cfg.translation.target_languages)
         self._hooks.selection_enabled = self._selection_hook_needed
@@ -997,9 +1020,9 @@ class AppController(QObject):
 
         notes = conflicts + warnings
         if notes:
-            self._tray.notify(f"{APP_NAME} — 配置重载提示", "\n".join(notes), is_error=True)
+            self._tray.notify(f"{APP_NAME} — {tr('reload_title')}", "\n".join(map(render, notes)), is_error=True)
         else:
-            self._tray.notify(APP_NAME, "配置与快捷键已重新加载。", is_error=False)
+            self._tray.notify(APP_NAME, tr("reloaded"), is_error=False)
         logger.info("Reloaded configuration (conflicts=%d, warnings=%d)", len(conflicts), len(warnings))
 
     def _on_set_api_key(self) -> None:
@@ -1009,9 +1032,9 @@ class AppController(QObject):
             if api_key:
                 self._tray.notify(
                     APP_NAME,
-                    "API Key 已保存到 Windows 凭据管理器。"
+                    tr("key_saved")
                     if source == "keyring"
-                    else "环境变量 REWRITER_API_KEY 当前优先生效。",
+                    else tr("key_override"),
                     is_error=False,
                 )
                 if self._popup.isVisible() and self._last_popup_had_key_error:
@@ -1022,7 +1045,7 @@ class AppController(QObject):
                         force_refresh=True,
                     )
             else:
-                self._tray.notify(APP_NAME, "已清除凭据管理器中的 API Key。", is_error=False)
+                self._tray.notify(APP_NAME, tr("key_cleared"), is_error=False)
 
     def _on_autostart_toggled(self, enabled: bool) -> None:
         actual = set_autostart_enabled(enabled)

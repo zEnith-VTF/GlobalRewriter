@@ -1,4 +1,4 @@
-"""Compact non-activating '改写中…' pill displayed near cursor during hotkey replacement."""
+"""Compact non-activating progress pill displayed near cursor during hotkey replacement."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from PyQt5.QtCore import QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QWidget
 
+from global_rewriter.i18n import language_events, tr
 from global_rewriter.win32_dpi import (
     apply_non_activating_topmost_style,
     compute_clamped_physical_pos,
@@ -17,12 +18,13 @@ from global_rewriter.win32_dpi import (
 class StatusPillWidget(QWidget):
     """Dark rounded status pill that shows progress without stealing focus."""
 
-    WIDTH_DP = 104
+    WIDTH_DP = 124
     HEIGHT_DP = 30
 
     def __init__(self) -> None:
         super().__init__(None)
-        self._base_text = "改写中"
+        self._base_text = ""
+        language_events.changed.connect(self.update)
         self._dots = 1
 
         self.setWindowFlags(
@@ -42,7 +44,7 @@ class StatusPillWidget(QWidget):
         self.winId()
         apply_non_activating_topmost_style(int(self.winId()))
 
-    def show_busy(self, phys_x: int, phys_y: int, label: str = "改写中") -> None:
+    def show_busy(self, phys_x: int, phys_y: int, label: str = "") -> None:
         self._base_text = label
         self._dots = 1
         metrics = get_monitor_metrics(phys_x, phys_y)
@@ -93,6 +95,6 @@ class StatusPillWidget(QWidget):
         font = QFont("Microsoft YaHei UI", 9)
         p.setFont(font)
         p.setPen(QColor("#F1F5F9"))
-        text = f"{self._base_text}{'.' * self._dots}"
+        text = f"{self._base_text or tr('busy')}{'.' * self._dots}"
         p.drawText(rect.adjusted(24.0, 0.0, -8.0, 0.0), Qt.AlignVCenter | Qt.AlignLeft, text)
         p.end()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from global_rewriter.i18n import tr
 from global_rewriter.config import PromptsConfig
 from global_rewriter.controller import resolve_hotkey_mode
 from global_rewriter.language import (
@@ -26,10 +27,10 @@ def test_language_detection_cases() -> None:
 
 
 def test_translation_direction_auto_and_explicit() -> None:
-    assert resolve_translation_direction("你好世界", AUTO_TARGET_OPTION) == ("中文", "English")
-    assert resolve_translation_direction("Hello world", AUTO_TARGET_OPTION) == ("English", "简体中文")
-    assert resolve_translation_direction("你好世界", "日本語") == ("中文", "日本語")
-    assert resolve_translation_direction("Hello world", "Français") == ("English", "Français")
+    assert resolve_translation_direction("你好世界", AUTO_TARGET_OPTION) == ("zh", "en")
+    assert resolve_translation_direction("Hello world", AUTO_TARGET_OPTION) == ("en", "zh-CN")
+    assert resolve_translation_direction("你好世界", "日本語") == ("zh", "ja")
+    assert resolve_translation_direction("Hello world", "Français") == ("en", "fr")
 
 
 def test_write_tab_prompts_zh_vs_en() -> None:
@@ -37,11 +38,11 @@ def test_write_tab_prompts_zh_vs_en() -> None:
 
     p_zh_id, hint_zh = build_write_prompt("明天再看一下", "idiomatic", prompts)
     assert p_zh_id == prompts.idiomatic
-    assert hint_zh == "中→英改写"
+    assert hint_zh == tr("rewrite")
 
     p_en_id, hint_en = build_write_prompt("I will check tomorrow.", "idiomatic", prompts)
     assert p_en_id == prompts.polish
-    assert hint_en == "英文润色"
+    assert hint_en == tr("polish")
 
     p_zh_f, _ = build_write_prompt("请查收附件", "formal", prompts)
     p_en_f, _ = build_write_prompt("Please find attached.", "formal", prompts)
@@ -60,8 +61,8 @@ def test_write_tab_prompts_zh_vs_en() -> None:
 def test_translate_prompt_substitution() -> None:
     prompts = PromptsConfig()
     sys_prompt, src, tgt = build_translate_prompt("测试", AUTO_TARGET_OPTION, prompts)
-    assert src == "中文"
-    assert tgt == "English"
+    assert src == "zh"
+    assert tgt == "en"
     assert "English" in sys_prompt
     assert "{target_lang}" not in sys_prompt
 
@@ -78,25 +79,25 @@ def test_single_english_word_lookup_routing() -> None:
 
     # Single English word with prefer_word_lookup -> dictionary prompt
     p_dict, src_d, tgt_d = build_translate_prompt(
-        "era ", AUTO_TARGET_OPTION, prompts, prefer_word_lookup=True
+        "era ", AUTO_TARGET_OPTION, prompts, prefer_word_lookup=True, dictionary_language="zh-CN"
     )
     assert p_dict == prompts.word_lookup
-    assert src_d == "词典"
-    assert tgt_d == "简体中文"
+    assert src_d == "dictionary"
+    assert tgt_d == "zh-CN"
 
     # Explicit non-Chinese target -> regular translation prompt
     p_jp, _, tgt_jp = build_translate_prompt(
         "era", "日本語", prompts, prefer_word_lookup=True
     )
     assert p_jp != prompts.word_lookup
-    assert tgt_jp == "日本語"
+    assert tgt_jp == "ja"
 
     # Multi-word English sentence -> regular translation prompt
     p_sent, src_s, tgt_s = build_translate_prompt(
         "The end of an era", AUTO_TARGET_OPTION, prompts, prefer_word_lookup=True
     )
     assert p_sent != prompts.word_lookup
-    assert (src_s, tgt_s) == ("English", "简体中文")
+    assert (src_s, tgt_s) == ("en", "zh-CN")
 
 
 def test_hotkey_mode_option_a_resolution() -> None:
@@ -119,7 +120,7 @@ def test_write_prompt_custom_instruction() -> None:
         prompts,
         custom_instruction="改成英文 GitHub PR 评论风格",
     )
-    assert hint == "自定义改写"
+    assert hint == tr("custom")
     assert prompts.formal_en in sys_prompt
     assert "改成英文 GitHub PR 评论风格" in sys_prompt
 
@@ -131,4 +132,4 @@ def test_write_prompt_custom_instruction() -> None:
         custom_instruction="   ",
     )
     assert plain_prompt == prompts.formal_en
-    assert plain_hint == "英文润色"
+    assert plain_hint == tr("polish")
