@@ -26,8 +26,8 @@ kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
 kernel32.CloseHandle.restype = wintypes.BOOL
 
 
-def _acquire_single_instance_mutex():
-    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+def _acquire_single_instance_mutex(name: str = MUTEX_NAME):
+    handle = kernel32.CreateMutexW(None, False, name)
     if not handle:
         return None, False
     already_exists = int(kernel32.GetLastError()) == ERROR_ALREADY_EXISTS
@@ -39,7 +39,9 @@ def main() -> int:
     enable_per_monitor_dpi_v2()
 
     # 2. Prevent duplicate tray instances and conflicting hooks.
-    mutex_handle, already_exists = _acquire_single_instance_mutex()
+    measure = "--measure-footprint" in sys.argv[1:]
+    mutex_name = MUTEX_NAME + "_Footprint" if measure else MUTEX_NAME
+    mutex_handle, already_exists = _acquire_single_instance_mutex(mutex_name)
     if already_exists:
         if mutex_handle:
             kernel32.CloseHandle(mutex_handle)
@@ -75,7 +77,7 @@ def main() -> int:
 
     from global_rewriter.controller import AppController
 
-    controller = AppController()
+    controller = AppController(measure_footprint=measure)
     app.aboutToQuit.connect(controller.shutdown)
     gc.collect()
 
@@ -88,6 +90,11 @@ def main() -> int:
         signal.signal(signal.SIGTERM, _handle_sig)
     except Exception:
         pass
+
+    if measure:
+        # PID distinguishes the Qt process from the one-file unpacking parent.
+        logger.info("Footprint ready GUI PID=%d", os.getpid())
+        QTimer.singleShot(30_000, Qt.PreciseTimer, app.quit)
 
     exit_code = 0
     try:

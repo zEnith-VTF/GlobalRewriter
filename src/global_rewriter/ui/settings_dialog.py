@@ -1,4 +1,4 @@
-"""DeepL-styled dark Settings & Model Switcher dialog (provider presets, /models fetch, ping test)."""
+"""Dark Settings & Model Switcher dialog (provider presets, /models fetch, ping test)."""
 
 from __future__ import annotations
 

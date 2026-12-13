@@ -420,6 +420,9 @@ class TrayManager(QObject):
             tr("export_count", count=count) if count > 0 else tr("export")
         )
 
+    def set_enabled(self, enabled: bool) -> None:
+        self._menu.setEnabled(enabled)
+
     def is_tray_interaction(self) -> bool:
         """The shell hosts the icon outside our process. Check it on the GUI thread."""
         return self._menu.isVisible() or self._tray.geometry().contains(QCursor.pos())

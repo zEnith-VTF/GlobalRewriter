@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement to a translation or writing workflow.
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: Use fictional examples and keep private text, credentials and screenshots out of public issues.
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Scenario and problem
+      description: Which application are you using, and what are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the steps and the result you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: What else have you tried? Enter None if you have no workaround.
+    validations:
+      required: true

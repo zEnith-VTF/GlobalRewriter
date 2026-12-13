@@ -1,4 +1,4 @@
-"""DeepL-inspired neutral matte-charcoal 34x34 squircle floating badge positioned 3dp right of selection."""
+"""Neutral matte-charcoal 34x34 squircle floating badge positioned 3dp right of selection."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ _RECT = wintypes.RECT
 
 
 class FloatingIconWidget(QWidget):
-    """DeepL-style neutral dark squircle badge (34x34 visible, 38x38 with soft shadow)."""
+    """Neutral dark squircle badge (34x34 visible, 38x38 with soft shadow)."""
 
     activated = pyqtSignal()
     auto_hidden = pyqtSignal()

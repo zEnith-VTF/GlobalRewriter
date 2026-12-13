@@ -1,4 +1,4 @@
-"""Unified DeepL-inspired matte-charcoal squircle + hexagon emblem for floating badge, tray, and .exe."""
+"""Unified matte-charcoal squircle + hexagon emblem for floating badge, tray, and .exe."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""DeepL-inspired neutral dark draggable & resizable Translate/Write popup window."""
+"""Neutral dark draggable & resizable Translate/Write popup window."""
 
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ def _draw_regen_icon(p: QPainter, s: int, c: QColor) -> None:
 def _draw_replace_icon(p: QPainter, s: int, c: QColor) -> None:
     pen = QPen(c, 1.35, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
-    # Open right box + arrow entering (matches DeepL's Replace icon!)
+    # Open right box + arrow entering
     path = QPainterPath()
     path.moveTo(6.2, 3.0)
     path.lineTo(11.8, 3.0)
@@ -209,7 +209,7 @@ def _draw_diff_icon(p: QPainter, s: int, c: QColor) -> None:
 
 
 class _ChevronComboBox(QComboBox):
-    """DeepL-style neutral dark dropdown with crisp anti-aliased chevron."""
+    """Neutral dark dropdown with crisp anti-aliased chevron."""
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -225,7 +225,7 @@ class _ChevronComboBox(QComboBox):
 
 
 class _DotSpinnerWidget(QWidget):
-    """DeepL-style 8-dot circular loading indicator centered inside the output box."""
+    """8-dot circular loading indicator centered inside the output box."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -273,7 +273,7 @@ class _DotSpinnerWidget(QWidget):
 
 
 class _DotResizeGrip(QWidget):
-    """Subtle bottom-right diagonal 6-dot resize handle (matches DeepL popup corner)."""
+    """Subtle bottom-right diagonal 6-dot resize handle."""
 
     def __init__(self, target: QWidget) -> None:
         super().__init__(target)
@@ -416,7 +416,7 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
     return f'<div style="font-family: {font_stack};">{"".join(blocks)}</div>'
 
 
-DEEPL_DARK_STYLESHEET = """
+POPUP_DARK_STYLESHEET = """
 QWidget#PopupRoot {
     background-color: #212224;
     border: 1px solid #37393E;
@@ -653,7 +653,7 @@ QLabel#StatusHint {
 
 
 class PopupWindow(QWidget):
-    """DeepL-styled neutral dark popup with segmented tabs, dot spinner, and icon buttons."""
+    """Neutral dark popup with segmented tabs, dot spinner, and icon buttons."""
 
     request_generation = pyqtSignal(str, str, str, bool)  # tab, target_lang, tone, force_refresh
     replace_requested = pyqtSignal(str)
@@ -700,7 +700,7 @@ class PopupWindow(QWidget):
         )
         self.setMinimumSize(360, 255)
         self.resize(max(360, initial_width), max(255, initial_height))
-        self.setStyleSheet(DEEPL_DARK_STYLESHEET)
+        self.setStyleSheet(POPUP_DARK_STYLESHEET)
         self.setMouseTracking(True)
 
         self._build_ui(target_languages, initial_target_lang, initial_tone)
@@ -725,7 +725,7 @@ class PopupWindow(QWidget):
         root_layout.setContentsMargins(14, 12, 14, 12)
         root_layout.setSpacing(10)
 
-        # --- Row 1: DeepL-style segmented pill switcher + gear & close buttons ---
+        # --- Row 1: segmented pill switcher + gear & close buttons ---
         self._header = QWidget(self)
         header_layout = QHBoxLayout(self._header)
         header_layout.setContentsMargins(0, 0, 0, 0)
@@ -877,7 +877,7 @@ class PopupWindow(QWidget):
         self._error_banner.hide()
         root_layout.addWidget(self._error_banner)
 
-        # --- Row 3: Recessed neutral output view + centered DeepL dot spinner ---
+        # --- Row 3: Recessed neutral output view + centered dot spinner ---
         self._output_view = QTextEdit(self)
         self._output_view.setObjectName("OutputView")
         self._output_view.setReadOnly(True)
@@ -892,7 +892,7 @@ class PopupWindow(QWidget):
         self._spinner = _DotSpinnerWidget(self._output_view)
         self._spinner.hide()
 
-        # --- Row 4: DeepL-style Footer (Left: Copy + Regenerate | Right: Replace) ---
+        # --- Row 4: Footer (Left: Copy + Regenerate | Right: Replace) ---
         footer_layout = QHBoxLayout()
         footer_layout.setContentsMargins(0, 2, 0, 0)
         footer_layout.setSpacing(8)
@@ -1150,7 +1150,7 @@ class PopupWindow(QWidget):
         anchor_phys_x: int,
         anchor_phys_y: int,
     ) -> None:
-        """Open DeepL-style popup neatly below/beside the selection anchor."""
+        """Open popup neatly below/beside the selection anchor."""
         self._is_editable = is_editable
         self._is_streaming = False
         self._is_word_lookup = False

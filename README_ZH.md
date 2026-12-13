@@ -2,190 +2,175 @@
 
 # GlobalRewriter
 
-**轻量级 Windows 11 全局划词翻译、双击查词与 AI 写作润色助手**
+**在 Windows 11 上划词翻译、双击查词，逐词核对改写后再替换。**
 
 [English](README.md) · [简体中文](README_ZH.md)
 
-[![Latest Release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
-[![Windows 11](https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows11&logoColor=white)](#快速开始)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](#从源码运行)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E.svg)](LICENSE)
-[![OpenAI Compatible](https://img.shields.io/badge/API-OpenAI%20Compatible-1262D6)](#模型与接口配置)
-[![RAM Budget](https://img.shields.io/badge/Private%20RAM-~34%20MB-4ADE80)](#架构与性能)
+[![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
+[![Candidate EXE 27.771 MB](https://img.shields.io/badge/Candidate%20EXE-27.771%20MB-1262D6)](#footprint)
+[![Private commit 36.109 MiB](https://img.shields.io/badge/Private%20commit-36.109%20MiB-1262D6)](#footprint)
+[![119 tests](https://img.shields.io/badge/Tests-119%20passed-22863A)](#source)
+[![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
-*仿 DeepL 哑光深灰质感 · 单文件绿色运行 · 零后台空转 CPU · 兼容 DeepSeek / OpenAI / Gemini / OpenRouter / 本地 Ollama*
+[快速开始](#start) · [数据流向](#privacy) · [校验 EXE](#verify) · [实测基准](#footprint)
 
 </div>
 
----
-
-## 为什么做 GlobalRewriter？
-
-在 Windows 上同时想要**划词翻译**、**网页双击查单词发音**和**AI 写作改写（带 Diff 对比）**，往往要么得装几百 MB 的 Electron 全家桶，要么切换系统代理/TUN 就频繁断连，或者每次查重词都要白白消耗 Token。
-
-**GlobalRewriter** 完全基于原生 Win32 API + 精简 PyQt5（FreeType 抗锯齿渲染）打造：打包后仅一个 **~26.5 MB 绿色 `.exe`**，常驻系统托盘仅占 **~34 MB 私有内存**、**0% 空闲 CPU**，不污染 `Win+V` 剪贴板历史，也不在任何明文配置或日志中保存你的 API Key 与划词内容。
-
----
-
-## 界面预览
-
-### 1. 划词即现的深炭灰浮标（浅色 / 深色界面自适应）
-
-> 通过 Windows UI Automation 精准获取选区矩形（在微信、Electron、游戏引擎编辑器等非标准控件中自动回退），浮标贴合在文字右下角 **3dp** 处，上缘与文字底部对齐，点击即开不抢焦点。
+本页介绍**尚未发布的 1.1.0 候选版**。最新稳定版可能缺少部分功能。体验当前版本请[从源码运行](#source)。
 
 <p align="center">
-  <img src="docs/images/preview_floating_badge.png" alt="划词浮标位置预览" width="460" />
+  <img src="docs/images/preview_floating_badge.png" alt="选区旁的浮动图标" width="460" />
 </p>
 
-### 2. 翻译弹窗 · 网页双击词典卡片（美/英发音 + 本地 0ms 缓存 + 生词收藏）
+| 流式翻译 | 词典卡片 |
+| --- | --- |
+| <img src="docs/images/preview_translate.png" alt="流式翻译" width="100%" /> | <img src="docs/images/preview_dictionary.png" alt="词典卡片" width="100%" /> |
+| **逐词对比** | **模型设置** |
+| <img src="docs/images/preview_write_diff.png" alt="逐词对比" width="100%" /> | <img src="docs/images/preview_settings.png" alt="模型设置" width="100%" /> |
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_translate.png" alt="翻译模式" width="100%" /><br/>
-      <b>流式双向翻译</b>（中↔英自动检测 / 多目标语言切换 / 一键替换或复制）
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_dictionary.png" alt="词典模式" width="100%" /><br/>
-      <b>网页双击即查词典卡</b>（音标 / 核心释义高亮 / 美英真人发音 / <code>★</code> 收藏导出）
-    </td>
-  </tr>
-</table>
+以上为已有中文版界面预览。候选版新增了语言和发音设置。
 
-### 3. 写作润色（临时自定义指令 + 词级红绿 Diff 对比）· 图形化模型切换设置
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_write_diff.png" alt="写作润色与 Diff 对比" width="100%" /><br/>
-      <b>写作润色 + 临时指令 + 词级 Diff</b>（红删绿增直观对比，复制/替换仍输出纯净文本）
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_settings.png" alt="模型与 API 设置" width="100%" /><br/>
-      <b>可视化设置与模型切换</b>（主流预设 / 动态拉取 <code>/models</code> / 实时测速 Ping）
-    </td>
-  </tr>
-</table>
-
----
-
-## 核心特性
-
-- **极简无打扰的划词交互**
-  - 原生 Win32 钩子 + Windows UI Automation 优先读取选区文本与精确边界；不支持 UIA 的应用自动回退到多格式剪贴板备份/恢复方案，并显式标记 `ExcludeClipboardContentFromMonitorProcessing`，**绝不污染 Windows `Win+V` 剪贴板历史**。
-  - 鼠标划词后在选区右下方弹出 34×34 哑光深炭灰浮标；弹窗已打开时直接划选新段落，自动关闭旧弹窗并跟随新选区。
-  - 在 Chrome / Edge / Firefox / Brave / Arc / Vivaldi 等浏览器只读页面中**双击单词**，直接免点击弹出词典卡片（可在托盘随时开关）。
-- **DeepL 风格双模式弹窗 + FreeType 高清渲染**
-  - **翻译 Tab**：自动检测中↔英方向或手动指定目标语言，SSE 流式输出；只读页面自动禁用「替换」并保留「复制」。
-  - **写作 Tab**：支持地道、正式、随意、只修语法 4 种预设语气，并内置**临时自定义指令输入框**（例如输入“更简洁，适合发在英文 PR 评论里”按回车即刻重写）。
-  - **词级行内 Diff（`对比`）**：写作模式下可随时开启/关闭红删绿增 Diff 视图，直观看到 AI 改了哪些词；点击「复制」或「替换」依然使用纯净改写文本。
-  - Windows 上启用 Qt **FreeType 抗锯齿字体引擎**，消除高分屏与普通屏下的中文/音标锯齿。
-- **内置本地词典缓存、美/英发音与生词本**
-  - 查过的英文单词自动持久化至本地 `dict_cache.json`，二次查词 **0ms 秒出、0 Token 消耗**。
-  - 词典卡片提供 **🔊 美 / 🔊 英** 发音按钮（自动缓存音频并内置离线 Windows SAPI5 兜底）与 **☆ / ★** 收藏开关。
-  - 托盘一键**导出单词本**，支持 **Markdown (`.md`)**、**Excel UTF-8 CSV (`.csv`)** 以及 **Anki 制表符卡片 (`.tsv`)**。
-- **开箱即用的可视化设置与动态代理自愈**
-  - 从弹窗右上角 `⚙` 或托盘菜单打开「模型与 API 设置」，内置 DeepSeek、OpenAI、Google Gemini (OpenAI 兼容)、OpenRouter、本地 Ollama 与自定义预设，支持异步拉取 `/models` 列表与一键 `测试连接` 测速。
-  - 自动合并 Windows 注册表系统代理与环境变量（规避 `NO_PROXY` 短路问题），自动保留本地 Ollama 直连，并感知系统代理 / TUN 切换自动重建连接池。
-- **全场景极速快捷键（无弹窗原地改写 + 撤销）**
-  - 支持全局快捷键原地改写并自动恢复剪贴板，内置中文输入法（IME）组字保护与修饰键释放等待，避免误触发与按键粘连；按 `Ctrl+Alt+Z` 一键撤销回原文。
-
----
-
+<a id="start"></a>
 ## 快速开始
 
-### 方式一：直接下载绿色单文件（推荐）
+已有 API Key 或已下载本地模型时，以下任一路径约需两分钟。使用发布版时，请从[同一次发布](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)下载 `GlobalRewriter.exe` 和 `SHA256SUMS.txt`，[校验文件](#verify)后启动。单文件包无需安装 Python。右键托盘图标，打开**设置与切换模型…**。
 
-1. 前往本仓库的 [Releases](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest) 页面下载 `GlobalRewriter.exe`。
-2. 双击运行（无需安装、不依赖 Python 环境），程序将静默驻留在系统托盘。
-3. 右键托盘图标 → **「设置与切换模型…」**，选择你的服务商（如 DeepSeek / OpenAI / Ollama），粘贴 API Key 并点击 **「测试连接」→「保存并生效」** 即可开始划词使用！
+**测试前先核对服务商。** 预设共用一份当前凭据。`REWRITER_API_KEY` 的优先级高于 Windows 凭据管理器，输入框留空会保留已存的 Key。拉取模型、测试或保存前，请确认凭据与当前接口匹配。
 
-### 方式二：从源码运行
+### 1. DeepSeek、OpenAI 或 Gemini
 
-需要 **Windows 11** 与 **Python 3.11+**：
+选择 **DeepSeek**、**OpenAI** 或 **Google Gemini (OpenAI 兼容)**，核对 HTTPS 接口地址，填入对应服务商的 API Key，选择账号有权使用的模型。可以点**拉取列表**，也可以输入模型 ID。点**测试连接**，再点**保存并生效**。服务商可能按使用量收费。
+
+### 2. OpenRouter
+
+选择 **OpenRouter**，核对 `https://openrouter.ai/api/v1`。填入一枚 [OpenRouter Key](https://openrouter.ai/docs/quickstart)，选用可用的 `provider/model`，测试并保存。之后在同一预设下改模型 ID 即可切换，费用和路由取决于所选模型与服务商。
+
+### 3. 本机 Ollama
+
+安装 [Ollama](https://ollama.com/)，在联网时下载[本地模型](https://ollama.com/library/qwen2.5:7b)。下载耗时和硬件要求因模型而异。
+
+```powershell
+ollama pull qwen2.5:7b
+```
+
+启动 Ollama，选择**本地 Ollama**，使用 `http://127.0.0.1:11434/v1` 和模型 `qwen2.5:7b`。代理留空，确认没有优先生效的云端 Key。填入占位值 `ollama`，本客户端要求非空，[Ollama 会忽略这个值](https://docs.ollama.com/api/openai-compatibility)。保存会覆盖此前存储的服务商 Key。关闭**启用在线词典发音**，测试并保存。模型下载完成且选定本地推理后，可以断网使用翻译、写作、生成词典释义和 Windows SAPI 朗读，全程本地运行，无云端 API 费用。
+
+**首次体验**　选中编辑器里的一句话，点击浮动图标。先试**翻译**，再试**写作 → 对比**。在支持的浏览器只读网页中双击一个英文单词即可打开词典卡片。
+
+## 日常使用
+
+- **翻译**可自动判断中英互译方向，也可以指定目标语言或自定义语言。结果流式显示在可调大小的双页签弹窗中。只读选区可复制，替换按钮禁用。
+- **写作**可把中文改写成英文，或润色英文。可以选择地道、正式、随意、只修语法，也可以输入临时指令后按回车。**对比**逐词标出改动，复制和替换只输出干净文本。
+- **词典**在支持的浏览器页面双击单个英文单词时触发，目标语言须为自动或与释义语言一致。命中缓存可省去模型请求。点星标后，可在托盘选择**导出单词本**，生成 Markdown、UTF-8 CSV 或供 Anki 导入的 TSV 文件。
+- 托盘**语言 / Language** 和设置页**界面语言**支持即时切换英文、简体中文或跟随系统。中文 Windows 区域默认简体中文，其他区域默认英文。**词典释义语言**可跟随界面或固定为中、英文。切换语言保留已打开的结果，不发起新请求。要获取新语言的释义，请点重新生成。
+- 通过**高级配置 (config.toml)** 可调整提示词、服务商、快捷键、划词延迟与应用排除列表。手动编辑后点托盘的**重新加载配置**。客户端支持 OpenAI 兼容的 Chat Completions、模型列表和自动代理刷新。参见[配置模板](config.example.toml)。
+
+| 按键 | 操作 |
+| --- | --- |
+| `Ctrl+Alt+E` | 按当前托盘模式原位改写 |
+| `Ctrl+Alt+F` / `Ctrl+Alt+G` | 正式英文 / 润色英文 |
+| `Ctrl+Alt+Z` | 在原窗口撤销上一次替换 |
+| `Ctrl+Enter` / `Esc` | 在弹窗中替换可编辑选区 / 关闭弹窗 |
+
+```toml
+[ui]
+ui_language = "auto"
+dictionary_language = "auto"
+
+[api]
+online_pronunciation = true
+```
+
+两个语言字段都接受 `auto`、`zh-CN` 或 `en`。请在已有配置段内编辑，避免重复添加。
+
+<a id="privacy"></a>
+## 隐私与数据流向
+
+| 触发场景 | 数据与去向 |
+| --- | --- |
+| 划选文本 | Windows UI Automation 在本机读取选区。剪贴板回退会尝试恢复原有多种格式，并为临时写入设置排除历史记录标记。主动点击**复制**会正常写入剪贴板。 |
+| 翻译、写作、快捷键改写或双击查词 | 需要生成结果时，选中文本和提示词只发往你配置的 LLM `base_url` 或本机 Ollama。双击查词可自动触发，可从托盘关闭。请同时考虑代理、重定向和下游服务商的数据政策。 |
+| 拉取模型或测试连接 | 所选接口会收到模型列表请求或简短的测试提示词，以及适用的凭据。 |
+| 点击美式或英式发音 | 在线发音**默认开启**。音频缓存未命中时，单词会发往 `dict.youdao.com`，MP3 缓存在 `%LOCALAPPDATA%\GlobalRewriter\audio_cache`。失败时回退到 Windows SAPI。关闭后发音仅调用本机 SAPI，不发网络请求，也不读写在线音频缓存。 |
+| 遥测、埋点与自动联网统计 | **无。** |
+
+在 `%APPDATA%\GlobalRewriter\` 下，`config.toml` 保存设置与提示词，`state.json` 保存界面选择，`dict_cache.json` 按语言缓存单词与释义，`vocabulary.json` 保存收藏。旧版无前缀缓存按中文释义读取。这些文件可能含可直接阅读的私人内容。`logs\rewriter.log` 记录脱敏诊断信息，分享片段前仍需人工检查。
+
+请使用 Windows 凭据管理器或 `REWRITER_API_KEY`。TOML 中的明文 `api_key` 会被忽略并告警，误填后仍需自行移除。**远程 `http://` 接口会明文传输 Key 和选中文本。** 设置页会警告但允许保存。远程服务请使用 HTTPS。`localhost`、`127.0.0.1`、`[::1]` 等本机回环地址不显示该告警。详见 [SECURITY.md](SECURITY.md)。
+
+<a id="verify"></a>
+## 未签名程序、SmartScreen 与校验
+
+本项目为开源 PyInstaller 单文件程序，尚未购买商业代码签名证书，EXE 未签名。[Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) 可能提示下载的程序缺少信誉记录。全局低级鼠标钩子 `WH_MOUSE_LL` 用于识别划词手势，`SendInput` 支持复制和粘贴回退。这些行为也可能引发杀软误报。请先核实告警再决定是否运行。
+
+把同一发布版本的 `GlobalRewriter.exe` 与 `SHA256SUMS.txt` 放在一起，在该目录打开 PowerShell。
+
+```powershell
+Get-FileHash GlobalRewriter.exe -Algorithm SHA256
+$expected = @(Get-Content -LiteralPath .\SHA256SUMS.txt |
+    Where-Object { $_ -match '^[0-9a-f]{64}\s+GlobalRewriter\.exe$' })
+$actual = (Get-FileHash -LiteralPath .\GlobalRewriter.exe -Algorithm SHA256).Hash
+if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
+    throw 'Missing or mismatched checksum. Do not run the EXE.'
+}
+'SHA-256 matches'
+```
+
+匹配表示文件与公布的校验值一致，不能单独证明发布者身份。可查看[公开发布构建日志](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/release.yml)和[工作流](.github/workflows/release.yml)，也可[运行源码](#source)。
+
+## 工作流对照
+
+以下依据各项目链接中的公开说明整理。**—** 表示未确认该项完整能力。浏览器扩展与可安装第三方插件的生态分别看待。没有进行跨产品内存跑分。
+
+| 项目 | 平台 | 是否自备 API Key | 截图 OCR | 逐词对比 | 浏览器双击查词 + Anki | 插件 | 技术栈与定位 | 协议 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **GlobalRewriter** | 仅 Windows 11 | 云端需要，本机用占位值 | 无 | 有 | 有，TSV 导入 | 无 | PyQt5 + Win32，单文件托盘应用 | MIT |
+| [STranslate](https://github.com/STranslate/STranslate) | Windows | 取决于服务，有[本地选项](https://stranslate.zggsong.com/) | 有 | — | 有生词工具，完整组合 — | [有](https://stranslate.zggsong.com/plugins/) | WPF，多服务翻译 | MIT |
+| [WritingTools](https://github.com/theJayTea/WritingTools) | Windows、Linux、macOS | 云端需要，本地可选 | — | — | — | — | [Python + PySide6](https://github.com/theJayTea/WritingTools/blob/main/Windows_and_Linux/requirements.txt)，Mac 用 Swift，全局写作 | GPL-3.0 |
+| [nextai-translator](https://github.com/nextai-translator/nextai-translator) | Windows、macOS、Linux、浏览器 | 文档中的云端方案需要 | 支持截图翻译 | — | 有生词本，完整组合 — | — | [Tauri + React](https://github.com/nextai-translator/nextai-translator/blob/main/package.json)，桌面与浏览器 | [AGPL-3.0](https://github.com/nextai-translator/nextai-translator/blob/main/LICENSE) |
+| [Pot（已归档）](https://github.com/pot-app/pot-desktop) | Windows、macOS、Linux | 取决于服务，支持本地 Ollama | 有 | — | [支持 Anki](https://github.com/pot-app/pot-desktop/blob/master/README_EN.md)，完整组合 — | 有 | Tauri，多引擎翻译 | GPL-3.0 |
+
+<a id="footprint"></a>
+## 架构与体积性能实测
+
+托盘应用使用五个直接运行时依赖。PyQt5 构建界面，httpx 流式获取模型响应，keyring 对接 Windows 凭据管理器，comtypes 与 pywin32 连接系统能力。客户端使用 Win32 输入钩子、UI Automation 和逐显示器 DPI 感知，无内嵌浏览器引擎。
+
+以下为一次 **1.1.0 候选版**本地实测。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
+
+| 指标 | 实测结果 |
+| --- | --- |
+| 单文件 EXE | 27,770,842 字节，换算后约 26.484 MiB 或 27.771 MB |
+| [私有提交内存](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,863,424 字节（36.109 MiB） |
+| [工作集](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64)相加 | 77,352,960 字节（73.770 MiB） |
+| 按整机归一化的空闲 CPU | 稳定 18 秒后采样 8.0029 秒，观测值 0.000000% |
+
+[测量脚本](scripts/measure_footprint.ps1)在 `build/footprint/` 下使用隔离配置。托盘与钩子已加载，暂停输入处理，不注册快捷键，跳过凭据和开机自启状态查询。期间不执行翻译，Qt 事件循环在 30 秒后正常退出。统计包括单文件启动器和 GUI 子进程。`PrivateMemorySize64` 为私有提交字节，可能包含已换出的内存。`WorkingSet64` 为驻留页面，相加可能重复计算共享页。内存取采样结束时的快照。CPU 为两个进程的 CPU 时间增量之和除以实际采样时长和逻辑处理器数，再乘 100。本次未测到 CPU 时间增量，其他运行条件下可能不同。
+
+<a id="source"></a>
+## 从源码运行、测试与复现
+
+使用 Windows 11、Python 3.11+ 与 PowerShell。请先检出希望评估的源码版本。
 
 ```powershell
 git clone https://github.com/zEnith-VTF/GlobalRewriter.git
 cd GlobalRewriter
-
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 $env:PYTHONPATH = "src"
-python -m global_rewriter
+.\.venv\Scripts\python.exe -m global_rewriter
 ```
 
----
-
-## 默认快捷键
-
-| 快捷键 | 功能 | 说明 |
-| :--- | :--- | :--- |
-| `Ctrl+Alt+E` | 原地改写（跟随托盘当前模式） | 默认「地道英文」，可在托盘菜单切换 |
-| `Ctrl+Alt+F` | 原地改写为正式商务英文 | 固定正式书面语气 |
-| `Ctrl+Alt+G` | 原地英文润色 | 修正中式英语与语法错误 |
-| `Ctrl+Alt+Z` | 撤销最近一次原地替换 | 自动校验目标窗口一致后还原原文 |
-| `Ctrl+Enter` | 弹窗内快速替换原文 | 仅在可编辑文本框中启用 |
-| `Esc` | 关闭翻译/写作弹窗 | 点击弹窗外部同样自动关闭 |
-
-> 所有快捷键、触发延迟、进程黑名单、Prompt 模板均可点击设置页左下角 **「高级配置 (config.toml)」** 自由定制（配置位于 `%APPDATA%\GlobalRewriter\config.toml`）。
-
----
-
-## 模型与接口配置
-
-支持任何兼容 OpenAI Chat Completions (`/v1/chat/completions`) 协议的服务商：
-
-| 服务商预设 | 默认 Base URL | 推荐模型示例 |
-| :--- | :--- | :--- |
-| **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-chat`, `deepseek-reasoner` |
-| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4.1-mini`, `gpt-4o` |
-| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash`, `gemini-2.5-pro` |
-| **OpenRouter** | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini`, `anthropic/claude-3.5-haiku` |
-| **本地 Ollama** | `http://127.0.0.1:11434/v1` | `qwen2.5:7b`, `llama3.1:8b` |
-| **自定义** | 任意 OpenAI 兼容网关 | 自由填写或点击「拉取列表」 |
-
-> **环境变量支持**：也可以设置系统环境变量 `REWRITER_API_KEY`，其优先级高于 Windows 凭据管理器。
-
----
-
-## 隐私与安全设计
-
-- **明文零落盘**：API Key 仅加密保存在 Windows 凭据管理器（Credential Manager）或读取自环境变量 `REWRITER_API_KEY`；即使在 `config.toml` 中误填明文 `api_key` 也会被自动忽略并给出警告。
-- **日志严格脱敏**：日志文件（`%APPDATA%\GlobalRewriter\logs\rewriter.log`）仅记录模式、字符长度、耗时与脱敏错误码，**绝不记录任何划词原文、翻译内容或 API Key**。
-- **剪贴板零污染**：剪贴板回退读取/粘贴时会完整备份多格式内容（CF_UNICODETEXT / HTML / RTF / DIB 等），写入时添加 Windows 剪贴板历史排除标志，并在操作结束后智能恢复。
-
----
-
-## 架构与性能
-
-- **极简技术栈**：仅依赖 `PyQt5`、`httpx`、`keyring`、`comtypes`、`pywin32` 五个核心包，无 Electron / Chromium 负担。
-- **实测资源占用**：单文件 `GlobalRewriter.exe` 常驻后台 **Private Working Set ~34 MB**（总工作集 < 80 MB），空闲 CPU 占用 **~0.0%**。
-- **模块划分**：
-  - `src/global_rewriter/win32_input.py` / `uia_helper.py` / `clipboard_win.py` / `win32_dpi.py`：原生 Win32 钩子、热键、UIA 选区探测、多格式剪贴板与 Per-Monitor DPI 坐标换算
-  - `src/global_rewriter/llm_client.py` / `prompts.py` / `language.py`：流式 SSE 客户端、动态系统代理合并、自动语种路由与提示词模板
-  - `src/global_rewriter/dict_store.py` / `pronunciation.py` / `diff_view.py`：持久化词典缓存、生词本导出、美/英音频播放与词级 Diff 引擎
-  - `src/global_rewriter/ui/`：统一品牌矢量图标、浮标、DeepL 风格弹窗、设置弹窗与系统托盘
-
----
-
-## 测试与本地打包
+先从托盘退出程序。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。候选版通过 **119 项测试**，包含 Windows 集成测试。
 
 ```powershell
-# 安装开发依赖并运行全部 66 项单元测试
-pip install -r requirements-dev.txt
-pytest -v
-
-# 打包为单文件绿色版 dist\GlobalRewriter.exe
-pyinstaller --clean --noconfirm GlobalRewriter.spec
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -v -W error
+.\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm GlobalRewriter.spec
+.\scripts\measure_footprint.ps1
 ```
 
----
+## 参与贡献与许可
 
-## 贡献与开源协议
-
-欢迎提交 Issue 与 Pull Request，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 了解开发与测试约定。
-
-本项目基于 [MIT License](LICENSE) 开源。
+[贡献指南](CONTRIBUTING.md) · [更新日志](CHANGELOG.md) · [报告问题或建议功能](https://github.com/zEnith-VTF/GlobalRewriter/issues/new/choose) · [安全政策](SECURITY.md) · [MIT 许可证](LICENSE)

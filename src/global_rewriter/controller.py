@@ -177,6 +177,7 @@ class AppController(QObject):
         clipboard: ClipboardManager | None = None,
         uia_worker: UIAutomationWorker | None = None,
         start_hooks: bool = True,
+        measure_footprint: bool = False,
     ) -> None:
         super().__init__()
         self._config_path = config_path or get_config_path()
@@ -192,7 +193,7 @@ class AppController(QObject):
         self._dict_store = DictionaryStore(self._config_path.parent)
 
         self._own_pid = os.getpid()
-        self._paused = False
+        self._paused = measure_footprint
         self._probe_seq = 0
         self._pending_gesture: SelectionGestureEvent | None = None
         self._active_selection: SelectionContext | None = None
@@ -253,7 +254,7 @@ class AppController(QObject):
             active_mode=self._state.active_mode,
             floating_enabled=self.floating_enabled,
             alt_only=self.alt_only,
-            autostart_enabled=is_autostart_enabled(),
+            autostart_enabled=False if measure_footprint else is_autostart_enabled(),
             double_click_translate=self.double_click_auto_translate,
         )
         self._tray.language_requested.connect(self._on_language_requested)
@@ -286,7 +287,12 @@ class AppController(QObject):
 
         conflicts: list[str] = []
         if start_hooks:
-            conflicts = self._hooks.start(self._hotkey_map())
+            conflicts = self._hooks.start({} if measure_footprint else self._hotkey_map())
+
+        if measure_footprint:
+            # Keep the normal widgets and hooks resident without accessing credentials.
+            self._tray.set_enabled(False)
+            return
 
         # Surface startup warnings / hotkey conflicts / missing API key hint
         if conflicts:
@@ -343,7 +349,7 @@ class AppController(QObject):
     def _on_popup_outside_click_main(self) -> None:
         if self._tray.is_tray_interaction():
             return
-        # Close open popup cleanly on outside click (DeepL behavior) WITHOUT canceling
+        # Close open popup cleanly on outside click WITHOUT canceling
         # any new drag-selection that started with that outside click!
         if self._popup.isVisible():
             self._popup.close_popup()

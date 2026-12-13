@@ -1,0 +1,61 @@
+name: Bug report
+description: Report a reproducible problem on Windows 11.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is public. Follow [SECURITY.md](https://github.com/zEnith-VTF/GlobalRewriter/blob/main/SECURITY.md) for sensitive reports.
+        Use made-up text. Remove credentials, private URLs, file paths and personal information.
+  - type: input
+    id: version
+    attributes:
+      label: GlobalRewriter version
+      description: Enter the release tag or source commit.
+      placeholder: "v1.0.1 or a commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 11 version and OS build
+      description: Use the version and build shown by winver. Omit names and registration details.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Target application
+      description: Include the application version and whether the selection was editable.
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Interface language
+      options:
+        - English
+        - Simplified Chinese
+        - Unknown or unable to start
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with a fresh launch and include any shortcut or setting involved.
+      placeholder: |
+        1. Select sample text in ...
+        2. Click ...
+        3. I expected ...
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Observed behavior or redacted log excerpt
+      description: |
+        Describe the symptom or include only relevant, reviewed lines from %APPDATA%\GlobalRewriter\logs\rewriter.log.
+        Do not attach a full log, clipboard contents, configuration, dictionary cache or vocabulary file.
+    validations:
+      required: true

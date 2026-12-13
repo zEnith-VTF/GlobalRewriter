@@ -2,190 +2,175 @@
 
 # GlobalRewriter
 
-**A lightweight native Windows 11 DeepL-style selection translator, instant dictionary card, and AI writing assistant.**
+**Translate selected text, look up English words and review rewrites in place on Windows 11.**
 
 [English](README.md) · [简体中文](README_ZH.md)
 
-[![Latest Release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
-[![Windows 11](https://img.shields.io/badge/Platform-Windows%2011-0078D4?logo=windows11&logoColor=white)](#quick-start)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](#run-from-source)
-[![License: MIT](https://img.shields.io/badge/License-MIT-22C55E.svg)](LICENSE)
-[![OpenAI Compatible](https://img.shields.io/badge/API-OpenAI%20Compatible-1262D6)](#model--api-configuration)
-[![RAM Budget](https://img.shields.io/badge/Private%20RAM-~34%20MB-4ADE80)](#architecture--performance)
+[![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
+[![Candidate EXE 27.771 MB](https://img.shields.io/badge/Candidate%20EXE-27.771%20MB-1262D6)](#footprint)
+[![Private commit 36.109 MiB](https://img.shields.io/badge/Private%20commit-36.109%20MiB-1262D6)](#footprint)
+[![119 tests](https://img.shields.io/badge/Tests-119%20passed-22863A)](#source)
+[![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
-*DeepL-inspired matte-charcoal UI · Single-file portable `.exe` · 0% idle CPU · Works with DeepSeek, OpenAI, Gemini, OpenRouter & local Ollama*
+[Quick start](#start) · [Data flow](#privacy) · [Verify the EXE](#verify) · [Measurements](#footprint)
 
 </div>
 
----
-
-## Why GlobalRewriter?
-
-Getting **selection translation**, **instant browser double-click dictionary lookup**, and **AI writing polish with inline diff** on Windows usually means installing bloated Electron apps (>300 MB RAM), constantly fighting broken connections after toggling system proxies or TUN VPNs, or paying tokens repeatedly to look up the same words.
-
-**GlobalRewriter** is built natively on Win32 APIs + lean PyQt5 with FreeType anti-aliased typography: a single **~26.5 MB portable `.exe`** that sits quietly in your system tray at **~34 MB Private RAM** and **0.0% idle CPU**, never pollutes Windows `Win+V` clipboard history, and never writes your API keys or selected text to plaintext configs or logs.
-
----
-
-## Screenshots
-
-### 1. Unobtrusive Floating Selection Badge (Light & Dark Adaptive)
-
-> Uses Windows UI Automation to locate exact selection bounds (with smart drag-coordinate fallback for WeChat, Electron, and custom editors). The 34×34 charcoal badge snaps **3dp** to the bottom-right of your selection without stealing window focus.
+This page describes the **unreleased 1.1.0 candidate**. The latest stable download may have fewer features. [Run from source](#source) to try this revision.
 
 <p align="center">
-  <img src="docs/images/preview_floating_badge.png" alt="Floating selection badge preview" width="460" />
+  <img src="docs/images/preview_floating_badge.png" alt="Floating icon beside selected text" width="460" />
 </p>
 
-### 2. Streaming Translation · Instant Dictionary Card (US/UK Audio + 0ms Local Cache + Favorites)
+| Streaming translation | Dictionary card |
+| --- | --- |
+| <img src="docs/images/preview_translate.png" alt="Streaming translation" width="100%" /> | <img src="docs/images/preview_dictionary.png" alt="Dictionary card" width="100%" /> |
+| **Word-level diff** | **Model settings** |
+| <img src="docs/images/preview_write_diff.png" alt="Word-level diff" width="100%" /> | <img src="docs/images/preview_settings.png" alt="Model settings" width="100%" /> |
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_translate.png" alt="Translation mode" width="100%" /><br/>
-      <b>Streaming Translation</b> (auto language detection / target switcher / one-click Replace or Copy)
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_dictionary.png" alt="Dictionary card mode" width="100%" /><br/>
-      <b>Double-Click Dictionary Card</b> (IPA phonetics / highlighted definitions / US & UK audio / <code>★</code> favorites)
-    </td>
-  </tr>
-</table>
+These earlier Chinese previews show the workflow. The candidate adds language and pronunciation controls.
 
-### 3. AI Writing Polish (Custom Prompt + Inline Diff) · Visual Model & API Settings
+<a id="start"></a>
+## Quick start
 
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_write_diff.png" alt="Write mode with inline diff" width="100%" /><br/>
-      <b>Write Mode + Custom Instruction + Word Diff</b> (red/green inline comparison; Copy/Replace outputs clean text)
-    </td>
-    <td align="center" width="50%">
-      <img src="docs/images/preview_settings.png" alt="Settings and model switcher dialog" width="100%" /><br/>
-      <b>Visual Settings & Model Switcher</b> (provider presets / live <code>/models</code> fetch / latency ping)
-    </td>
-  </tr>
-</table>
+Allow about two minutes for setup once you have a key or a downloaded local model. For a released build, download `GlobalRewriter.exe` and `SHA256SUMS.txt` from the [same release](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest), [verify the file](#verify), then launch it. No Python installation is needed for the EXE. Right-click the tray icon and choose **Settings and models…**.
 
----
+**Check the provider before testing.** The app uses one active credential across presets. `REWRITER_API_KEY` overrides Windows Credential Manager. An empty field keeps the saved key. Enter the right credential for the selected endpoint before fetching models, testing or saving.
 
-## Key Features
+### 1. DeepSeek, OpenAI or Gemini
 
-- **Frictionless Global Text Selection**
-  - Reads selections and bounding rectangles via native Win32 hooks + Windows UI Automation first; seamlessly falls back to multi-format clipboard backup/restore for non-UIA apps while tagging `ExcludeClipboardContentFromMonitorProcessing` so **Windows `Win+V` clipboard history stays spotless**.
-  - Selecting a new passage while the popup is open automatically dismisses the previous popup and tracks the new selection.
-  - **Browser Double-Click Auto-Dictionary**: double-click any English word on read-only web pages (Chrome, Edge, Firefox, Brave, Arc, Vivaldi) to open a dictionary card immediately without an extra click (toggleable from the tray).
-- **DeepL-Inspired Dual-Mode Popup + FreeType Typography**
-  - **Translate Tab**: automatic Chinese↔English detection or explicit target language selection with SSE streaming; read-only targets automatically disable *Replace* while keeping *Copy* enabled.
-  - **Write Tab**: 4 built-in tones (*Idiomatic*, *Formal*, *Casual*, *Grammar Only*) plus an inline **one-off Custom Instruction box** (e.g., *"Make it concise for a GitHub PR review"* + Enter).
-  - **Word-Level Inline Diff**: toggle clean red-strikethrough / green-addition diff view to inspect every edit at a glance; *Copy* and *Replace* always output clean revised plain text.
-  - Uses Qt's **FreeType anti-aliased font engine** on Windows for sharp Latin, CJK, and IPA rendering at any DPI.
-- **0ms Local Dictionary Cache, US/UK Pronunciation & Vocabulary Book**
-  - Looked-up English words are cached persistently in `dict_cache.json` for **0ms repeat lookups at zero API token cost**.
-  - Built-in **US / UK audio pronunciation** buttons (cached MP3 playback via Win32 MCI with offline Windows SAPI5 fallback) and **☆ / ★** favorite toggling.
-  - Export your starred vocabulary directly from the system tray to **Markdown (`.md`)**, **Excel UTF-8 CSV (`.csv`)**, or **Anki TSV (`.tsv`)**.
-- **Visual Settings Dialog & Self-Healing Windows Proxy Handling**
-  - Open **Settings & Model Switcher** from the popup `⚙` button or tray menu: pick presets (DeepSeek, OpenAI, Google Gemini, OpenRouter, local Ollama, or Custom), fetch `/models` asynchronously, manage your encrypted API key, configure HTTP proxy, and run a live latency ping test.
-  - Automatically merges Windows Registry system proxy with environment variables (fixing Python's `NO_PROXY` short-circuit pitfall on Windows autostart), keeps loopback (`localhost` / `127.0.0.1` / `::1`) direct for local Ollama, and auto-rebuilds connections whenever you toggle system proxy or TUN mode.
-- **Instant Headless Hotkeys + Undo**
-  - Rewrite selected text in place via native Win32 `RegisterHotKey` without opening a popup, with IME composition guard, safe modifier-key release, and one-key `Ctrl+Alt+Z` Undo.
+Select **DeepSeek**, **OpenAI** or **Google Gemini (OpenAI-compatible)**. Check the HTTPS base URL, enter that provider’s API key, then choose a model available to your account. **Fetch models** queries the endpoint. You can also type the model ID. Click **Test connection**, then **Save and apply**. Provider charges may apply.
 
----
+### 2. OpenRouter
 
-## Quick Start
+Select **OpenRouter** and check `https://openrouter.ai/api/v1`. Enter one [OpenRouter key](https://openrouter.ai/docs/quickstart) and choose an available `provider/model` ID. Test and save. To switch models later, change just the model ID under the same preset. Pricing and routing depend on the model and provider.
 
-### Option 1: Portable Single-File Executable (Recommended)
+### 3. Local Ollama
 
-1. Download **`GlobalRewriter.exe`** from [Latest Release](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest).
-2. Double-click to run — no installation or Python runtime required. The app sits quietly in your system tray.
-3. Right-click the tray icon → **Settings & Switch Model…** (`设置与切换模型…`), choose a provider (DeepSeek, OpenAI, Gemini, OpenRouter, Ollama, etc.), paste your API key, click **Test Connection**, and **Save**.
+Install [Ollama](https://ollama.com/) and download a [local model](https://ollama.com/library/qwen2.5:7b) while online. Download time and hardware requirements vary.
 
-### Option 2: Run from Source
+```powershell
+ollama pull qwen2.5:7b
+```
 
-Requires **Windows 11** and **Python 3.11+**:
+Start Ollama. Select **Local Ollama**, use `http://127.0.0.1:11434/v1` and model `qwen2.5:7b`. Leave the proxy field blank. Make sure no cloud key takes precedence. Enter `ollama` as the placeholder, as [Ollama ignores it](https://docs.ollama.com/api/openai-compatibility) but this client requires a nonempty value. Saving it replaces the stored provider key. Turn off **Use Youdao audio for pronunciation**, test and save. With the model on disk and local inference selected, you can disconnect and use translation, writing, dictionary generation and Windows SAPI entirely offline, with no hosted API fee.
+
+**First check** — Select a sentence in an editor and click the floating icon. Try **Translate**, then **Write → Diff**. Double-click an English word on a supported read-only browser page to open a card.
+
+## Daily use
+
+- **Translate** detects Chinese and English automatically or uses a selected target, including custom languages. Results stream into a resizable two-tab popup. Read-only selections support **Copy** and disable **Replace**.
+- **Write** rewrites Chinese into English or polishes English. Choose Natural, Formal, Casual or Grammar only, or add a one-off instruction and press Enter. **Diff** highlights word-level edits. Copy and Replace use clean text.
+- **Dictionary** opens for single English words on supported browser pages when the target is Auto or matches the definition language. A cached entry avoids a new model request. Star a word and use **Export vocabulary** in the tray for Markdown, UTF-8 CSV or a TSV file you can import into Anki.
+- **Language** in the tray and **Interface language** in Settings switch immediately between English, Simplified Chinese and the system default. Chinese Windows locales select Simplified Chinese, all others select English. **Dictionary definitions** can follow the interface or stay in either language. Switching languages keeps the open result and makes no new request. Regenerate to request a new definition.
+- **Advanced (config.toml)** lets you change prompts, providers, shortcuts, selection delays and application exclusions. Use **Reload configuration** after editing. The client supports OpenAI-compatible Chat Completions, model discovery and automatic proxy refresh. Check the [configuration template](config.example.toml).
+
+| Key | Action |
+| --- | --- |
+| `Ctrl+Alt+E` | Replace in place using the current tray mode |
+| `Ctrl+Alt+F` / `Ctrl+Alt+G` | Formal English / Polish English |
+| `Ctrl+Alt+Z` | Undo the last replacement in the original window |
+| `Ctrl+Enter` / `Esc` | Replace an editable selection from the popup / Close |
+
+```toml
+[ui]
+ui_language = "auto"
+dictionary_language = "auto"
+
+[api]
+online_pronunciation = true
+```
+
+Both language fields accept `auto`, `zh-CN` or `en`. Edit existing sections in place.
+
+<a id="privacy"></a>
+## Privacy and data flow
+
+| Trigger | Data and destination |
+| --- | --- |
+| Select text | Windows UI Automation reads the selection locally. A clipboard fallback attempts to restore previous formats and exclude temporary writes from history. Explicit **Copy** uses the normal clipboard. |
+| Translate, write, use a rewrite shortcut or double-click for a dictionary lookup | On a cache miss or regeneration, the selected text and prompt go only to your configured LLM `base_url` or local Ollama. Browser double-click can start this automatically. Disable it in the tray if needed. Consider any configured proxy, redirects and downstream provider policies. |
+| Fetch models or test the connection | The selected endpoint receives a model-list request or a short test prompt and applicable credentials. |
+| Play US or UK audio | Online pronunciation is **on by default**. On an audio cache miss, the word goes to `dict.youdao.com`. MP3s are cached in `%LOCALAPPDATA%\GlobalRewriter\audio_cache`. If playback fails, Windows SAPI is used. With the switch off, pronunciation uses only local SAPI, makes no network request and bypasses the audio cache. |
+| Telemetry, analytics and automatic usage reporting | **None.** |
+
+Under `%APPDATA%\GlobalRewriter\`, `config.toml` stores settings and prompts, `state.json` remembers UI choices, `dict_cache.json` holds words and definitions by language, and `vocabulary.json` holds favorites. Old unprefixed entries count as Chinese definitions. These files can contain readable private content. `logs\rewriter.log` contains redacted diagnostics. Review any excerpt before sharing.
+
+API keys belong in Windows Credential Manager or `REWRITER_API_KEY`. Plaintext `api_key` entries in TOML are ignored with a warning. Remove any you added yourself. **A remote `http://` endpoint sends keys and selected text in cleartext.** Settings warns but allows saving. Use HTTPS for remote providers. The warning exempts loopback addresses including `localhost`, `127.0.0.1` and `[::1]`. See [SECURITY.md](SECURITY.md).
+
+<a id="verify"></a>
+## Unsigned binary, SmartScreen and verification
+
+The open-source PyInstaller single-file EXE is unsigned. The project has not purchased a commercial code-signing certificate. [Windows SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) may warn about an unfamiliar download. The global low-level mouse hook (`WH_MOUSE_LL`) detects selection gestures. `SendInput` supports the copy and paste fallback. These behaviors can also produce antivirus false positives. Investigate alerts before running the file.
+
+Keep `GlobalRewriter.exe` and `SHA256SUMS.txt` from the same release together. Run PowerShell in that directory.
+
+```powershell
+Get-FileHash GlobalRewriter.exe -Algorithm SHA256
+$expected = @(Get-Content -LiteralPath .\SHA256SUMS.txt |
+    Where-Object { $_ -match '^[0-9a-f]{64}\s+GlobalRewriter\.exe$' })
+$actual = (Get-FileHash -LiteralPath .\GlobalRewriter.exe -Algorithm SHA256).Hash
+if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
+    throw 'Missing or mismatched checksum. Do not run the EXE.'
+}
+'SHA-256 matches'
+```
+
+A match verifies the file against the published checksum. It does not authenticate the publisher. Review the [public release build logs](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/release.yml) and [workflow](.github/workflows/release.yml), or [run the source](#source).
+
+## Comparing workflows
+
+The table summarizes the linked project documentation. **—** means the exact workflow was not confirmed. A browser extension is distinct from a user-installable plugin system. No cross-product memory tests were run.
+
+| Project | Platform | Bring an API key? | Screenshot OCR | Word diff | Browser double-click + Anki | Plugins | Stack and focus | License |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **GlobalRewriter** | Windows 11 only | Cloud yes, local placeholder | No | Yes | Yes, TSV import | No | PyQt5 + Win32, single tray EXE | MIT |
+| [STranslate](https://github.com/STranslate/STranslate) | Windows | Depends on service, [local options](https://stranslate.zggsong.com/) | Yes | — | Vocabulary tools, exact pair — | [Yes](https://stranslate.zggsong.com/plugins/) | WPF, multi-service translation | MIT |
+| [WritingTools](https://github.com/theJayTea/WritingTools) | Windows, Linux, macOS | Cloud yes, local optional | — | — | — | — | [Python + PySide6](https://github.com/theJayTea/WritingTools/blob/main/Windows_and_Linux/requirements.txt), Swift on Mac, system-wide writing | GPL-3.0 |
+| [nextai-translator](https://github.com/nextai-translator/nextai-translator) | Windows, macOS, Linux, browser | Yes for documented cloud setup | Screenshot translation | — | Vocabulary book, exact pair — | — | [Tauri + React](https://github.com/nextai-translator/nextai-translator/blob/main/package.json), desktop and browser | [AGPL-3.0](https://github.com/nextai-translator/nextai-translator/blob/main/LICENSE) |
+| [Pot (archived)](https://github.com/pot-app/pot-desktop) | Windows, macOS, Linux | Depends on service, local Ollama | Yes | — | [Anki integration](https://github.com/pot-app/pot-desktop/blob/master/README_EN.md), exact pair — | Yes | Tauri, multiple engines | GPL-3.0 |
+
+<a id="footprint"></a>
+## Architecture and measured footprint
+
+Five direct runtime dependencies support the tray app. PyQt5 builds the interface, httpx streams model responses, keyring accesses Windows Credential Manager, and comtypes and pywin32 connect to Windows. The client uses Win32 input hooks, UI Automation and per-monitor DPI awareness. There is no embedded browser engine.
+
+One local **1.1.0 candidate** build on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
+
+| Metric | Observed result |
+| --- | --- |
+| Single-file EXE | 27,770,842 bytes = 26.484 MiB = 27.771 MB, rounded |
+| [Private commit](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,863,424 bytes (36.109 MiB) |
+| [Working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64), summed | 77,352,960 bytes (73.770 MiB) |
+| Idle CPU, machine-normalized | 0.000000% observed over 8.0029 s after 18 s of settling |
+
+The [measurement script](scripts/measure_footprint.ps1) uses an isolated profile under `build/footprint/`. The tray and hooks load with input processing paused, shortcuts unregistered and credential and startup-setting checks skipped. No translations run. The Qt event loop quits normally after 30 seconds. Both the one-file launcher and GUI child are included. `PrivateMemorySize64` counts private committed bytes, including memory that may be paged out. `WorkingSet64` counts resident pages and may double-count shared pages when summed. Memory is a snapshot at the end of the sample. CPU is the sum of CPU-time deltas divided by elapsed time and logical processor count, multiplied by 100. No CPU-time increment was measurable in this interval. This is a single observation, not a guarantee.
+
+<a id="source"></a>
+## Run from source, test and reproduce
+
+Use Windows 11, Python 3.11+ and PowerShell. Start from the revision you want to evaluate.
 
 ```powershell
 git clone https://github.com/zEnith-VTF/GlobalRewriter.git
 cd GlobalRewriter
-
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 $env:PYTHONPATH = "src"
-python -m global_rewriter
+.\.venv\Scripts\python.exe -m global_rewriter
 ```
 
----
-
-## Default Hotkeys
-
-| Hotkey | Action | Notes |
-| :--- | :--- | :--- |
-| `Ctrl+Alt+E` | In-place rewrite (follows active tray mode) | Defaults to *Idiomatic English*; switchable from tray |
-| `Ctrl+Alt+F` | In-place rewrite to Formal English | Fixed professional tone |
-| `Ctrl+Alt+G` | In-place English polish | Fixes phrasing and grammar |
-| `Ctrl+Alt+Z` | Undo last in-place replacement | Verifies matching target window before restoring |
-| `Ctrl+Enter` | Replace selection from popup | Enabled only in editable text inputs |
-| `Esc` | Close popup window | Clicking outside the popup also dismisses it |
-
-> Hotkeys, trigger delays, process blacklists, and all prompt templates can be customized in `%APPDATA%\GlobalRewriter\config.toml` (accessible from the Settings dialog).
-
----
-
-## Model & API Configuration
-
-Compatible with any OpenAI Chat Completions (`/v1/chat/completions`) provider:
-
-| Provider Preset | Default Base URL | Example Models |
-| :--- | :--- | :--- |
-| **DeepSeek** | `https://api.deepseek.com/v1` | `deepseek-chat`, `deepseek-reasoner` |
-| **OpenAI** | `https://api.openai.com/v1` | `gpt-4o-mini`, `gpt-4.1-mini`, `gpt-4o` |
-| **Google Gemini** | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash`, `gemini-2.5-pro` |
-| **OpenRouter** | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini`, `anthropic/claude-3.5-haiku` |
-| **Local Ollama** | `http://127.0.0.1:11434/v1` | `qwen2.5:7b`, `llama3.1:8b` |
-| **Custom** | Any OpenAI-compatible gateway | Type any model ID or click Fetch Models |
-
-> **Environment Variable**: Setting `REWRITER_API_KEY` is also supported and takes precedence over Windows Credential Manager.
-
----
-
-## Privacy & Security
-
-- **Zero Plaintext Secrets**: API keys are stored encrypted in Windows Credential Manager (`keyring`) or read from `REWRITER_API_KEY`. Any plaintext `api_key` accidentally added to `config.toml` is ignored with a warning.
-- **Strictly Redacted Logs**: `%APPDATA%\GlobalRewriter\logs\rewriter.log` records only non-sensitive metadata (mode, character count, elapsed time, error code) — **never** user text, model output, or API keys.
-- **Clipboard Hygiene**: Multi-format clipboard backup/restore preserves rich clipboard contents (Unicode, HTML, RTF, images) and marks temporary operations to stay out of Windows `Win+V` history.
-
----
-
-## Architecture & Performance
-
-- **Minimal Dependency Footprint**: Only 5 runtime packages (`PyQt5`, `httpx`, `keyring`, `comtypes`, `pywin32`) — no Electron or embedded browser engine.
-- **Measured Footprint**: Portable `GlobalRewriter.exe` (~26.5 MB) idles at **~34 MB Private Working Set** (<80 MB total RSS) and **0.0% CPU**.
-- **Module Overview**:
-  - `src/global_rewriter/win32_input.py` / `uia_helper.py` / `clipboard_win.py` / `win32_dpi.py` — native Win32 hooks, hotkeys, UIA selection probing, multi-format clipboard, and Per-Monitor DPI v2 math
-  - `src/global_rewriter/llm_client.py` / `prompts.py` / `language.py` — streaming SSE client, Windows Registry + env proxy merging, language detection, and prompt routing
-  - `src/global_rewriter/dict_store.py` / `pronunciation.py` / `diff_view.py` — persistent dictionary cache, vocabulary export, US/UK pronunciation playback, and word-level inline diff
-  - `src/global_rewriter/ui/` — vector brand icon suite, floating badge, DeepL-style popup, Settings dialog, and system tray
-
----
-
-## Testing & Building Locally
+Exit from the tray first. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. The candidate passed **119 tests** including Windows integration tests.
 
 ```powershell
-# Install dev dependencies and run all 66 unit tests
-pip install -r requirements-dev.txt
-pytest -v
-
-# Build single-file portable dist\GlobalRewriter.exe
-pyinstaller --clean --noconfirm GlobalRewriter.spec
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -v -W error
+.\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm GlobalRewriter.spec
+.\scripts\measure_footprint.ps1
 ```
 
----
+## Contributing and license
 
-## Contributing & License
-
-Issues and Pull Requests are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
-
-Released under the [MIT License](LICENSE).
+[Contributing guide](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Report a bug or suggest a feature](https://github.com/zEnith-VTF/GlobalRewriter/issues/new/choose) · [Security policy](SECURITY.md) · [MIT license](LICENSE)
