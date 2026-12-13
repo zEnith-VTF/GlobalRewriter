@@ -14,6 +14,10 @@
 [![147 tests](https://img.shields.io/badge/Tests-147%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
+<p align="center">
+  <img src="docs/images/demo.gif" width="864" alt="双击查词、划词翻译、逐词对比并原位替换的英文界面演示" />
+</p>
+
 [快速开始](#start) · [数据流向](#privacy) · [校验 EXE](#verify) · [实测基准](#footprint)
 
 </div>
@@ -21,16 +25,16 @@
 本页介绍**尚未发布的 1.1.0 候选版**。最新稳定版可能缺少部分功能。体验当前版本请[从源码运行](#source)。
 
 <p align="center">
-  <img src="docs/images/preview_floating_badge.png" alt="选区旁的浮动图标" width="460" />
+  <img src="docs/images/zh/preview_floating_badge.png" alt="选区旁的浮动图标" width="460" />
 </p>
 
 | 流式翻译 | 词典卡片 |
 | --- | --- |
-| <img src="docs/images/preview_translate.png" alt="流式翻译" width="100%" /> | <img src="docs/images/preview_dictionary.png" alt="词典卡片" width="100%" /> |
+| <img src="docs/images/zh/preview_translate.png" alt="流式翻译" width="100%" /> | <img src="docs/images/zh/preview_dictionary.png" alt="词典卡片" width="100%" /> |
 | **逐词对比** | **模型设置** |
-| <img src="docs/images/preview_write_diff.png" alt="逐词对比" width="100%" /> | <img src="docs/images/preview_settings.png" alt="模型设置" width="100%" /> |
+| <img src="docs/images/zh/preview_write_diff.png" alt="逐词对比" width="100%" /> | <img src="docs/images/zh/preview_settings.png" alt="模型设置" width="100%" /> |
 
-以上为已有中文版界面预览。候选版新增了语言和发音设置。
+预览使用[真实 Qt 控件渲染](scripts/render_previews.py)，示例文字、连接状态和耗时均为模拟数据。
 
 <a id="start"></a>
 ## 快速开始

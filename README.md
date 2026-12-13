@@ -14,6 +14,10 @@
 [![147 tests](https://img.shields.io/badge/Tests-147%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
+<p align="center">
+  <img src="docs/images/demo.gif" width="864" alt="Look up a word, translate a selection, review a word diff and replace the original text" />
+</p>
+
 [Quick start](#start) · [Data flow](#privacy) · [Verify the EXE](#verify) · [Measurements](#footprint)
 
 </div>
@@ -30,7 +34,7 @@ This page describes the **unreleased 1.1.0 candidate**. The latest stable downlo
 | **Word-level diff** | **Model settings** |
 | <img src="docs/images/preview_write_diff.png" alt="Word-level diff" width="100%" /> | <img src="docs/images/preview_settings.png" alt="Model settings" width="100%" /> |
 
-These earlier Chinese previews show the workflow. The candidate adds language and pronunciation controls.
+These [previews use real Qt widgets](scripts/render_previews.py) with fictional text, simulated connections and illustrative timings.
 
 <a id="start"></a>
 ## Quick start

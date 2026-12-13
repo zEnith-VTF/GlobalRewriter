@@ -270,7 +270,7 @@ def test_stream_switch_and_cache_are_bound_to_request_language(ctrl, app):
     wait_until(app, lambda: not popup._is_streaming)
     assert "A fruit" in ctrl._dict_store.get_cached("apple", "en")
     assert popup._direction_badge.text() == "EN → EN"
-    assert "e.g." in popup._output_view.toPlainText()
+    assert "e.g. Eat an apple." in popup._output_view.toPlainText()
     settle(app)
     check_widths(popup)
     ctrl._tray._language_actions["zh-CN"].trigger()

@@ -382,6 +382,8 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
         if m_ex:
             in_examples = True
             prefix = html.escape(m_ex.group(1))
+            if prefix.lower().startswith("e.g."):
+                prefix += " "
             rest = html.escape(m_ex.group(2))
             blocks.append(
                 f'<p style="margin: 10px 0 2px 0; font-size: 13px; line-height: 135%; color: #BCC1CB;">'
