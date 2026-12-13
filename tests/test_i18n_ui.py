@@ -324,3 +324,81 @@ def test_modal_save_then_pinned_dictionary_cache_on_tray_switch(ctrl, app, monke
     settle(app)
     check_widths(popup)
     ctrl._llm.stream_completion.assert_not_called()
+
+
+@pytest.mark.parametrize("source", ["env", "keyring"])
+def test_ollama_preset_does_not_reuse_or_overwrite_cloud_key(ctrl, app, monkeypatch, source):
+    cloud = MagicMock(return_value=("cloud-fixture", source))
+    stored = MagicMock()
+    removed = MagicMock()
+    models = MagicMock(return_value=["qwen2.5:7b"])
+    ping = MagicMock(return_value=(True, "OK"))
+    monkeypatch.setattr(settings_dialog, "get_api_key", cloud)
+    monkeypatch.setattr(controller, "get_api_key", cloud)
+    monkeypatch.setattr(settings_dialog, "set_api_key", stored)
+    monkeypatch.setattr(settings_dialog, "delete_api_key", removed)
+    monkeypatch.setattr(settings_dialog.LLMClient, "list_models", models)
+    monkeypatch.setattr(settings_dialog.LLMClient, "test_connection", ping)
+
+    def choose(dialog):
+        dialog._key_edit.setText("unsaved-fixture")
+        dialog._preset_combo.setCurrentIndex(next(
+            i for i, p in enumerate(settings_dialog.PROVIDER_PRESETS) if p.name == "ollama"
+        ))
+        assert not dialog._key_edit.text()
+        cloud.reset_mock()
+        dialog._key_clear_btn.click()
+        dialog._fetch_btn.click()
+        wait_until(app, lambda: dialog._fetch_btn.isEnabled())
+        dialog._test_btn.click()
+        wait_until(app, lambda: dialog._test_btn.isEnabled())
+        dialog._save_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(SettingsDialog, "exec_", choose)
+    ctrl._on_open_settings()
+    url = "http://127.0.0.1:11434/v1"
+    models.assert_called_once_with(url, None, proxy="")
+    ping.assert_called_once_with(base_url=url, model="qwen2.5:7b", api_key=None, proxy="")
+    assert ctrl._request_credentials() == (url, None)
+    ctrl._llm.stream_completion.return_value = "OK"
+    for tab in ("translate", "write"):
+        ctrl._start_popup_generation(tab, "auto", "formal", True)
+        wait_until(app, lambda: not ctrl._popup._is_streaming)
+        assert ctrl._llm.stream_completion.call_args.kwargs["api_key"] is None
+    cloud.assert_not_called()
+    stored.assert_not_called()
+    removed.assert_not_called()
+
+
+def test_local_startup_and_explicit_key_stay_local(tmp_path, app, monkeypatch):
+    path = tmp_path / "config.toml"
+    url = "http://[::1]:11434/v1"
+    path.write_text(f'[api]\nbase_url = "{url}"\n', encoding="utf-8")
+    cloud = MagicMock(return_value=("cloud-fixture", "env"))
+    store = MagicMock()
+    monkeypatch.setattr(controller, "get_api_key", cloud)
+    monkeypatch.setattr(settings_dialog, "get_api_key", cloud)
+    monkeypatch.setattr(settings_dialog, "set_api_key", store)
+    ctrl = AppController(config_path=path, state_path=tmp_path / "state.json",
+                         uia_worker=MagicMock(), clipboard=MagicMock(), start_hooks=False)
+
+    def enter_local_key(dialog):
+        dialog._key_edit.setText("local-fixture")
+        assert dialog._effective_api_key_for_probe() == "local-fixture"
+        dialog._save_btn.click()
+        return dialog.result()
+
+    try:
+        ctrl._tray.notify.assert_not_called()
+        monkeypatch.setattr(SettingsDialog, "exec_", enter_local_key)
+        ctrl._on_set_api_key()
+        assert ctrl._request_credentials() == (url, "local-fixture")
+        assert "fixture" not in path.read_text(encoding="utf-8")
+        cloud.assert_not_called()
+        store.assert_not_called()
+        path.write_text('[api]\nbase_url = "http://localhost:9000/v1"\n', encoding="utf-8")
+        ctrl._on_reload_config()
+        assert ctrl._request_credentials() == ("http://localhost:9000/v1", None)
+    finally:
+        ctrl.shutdown()

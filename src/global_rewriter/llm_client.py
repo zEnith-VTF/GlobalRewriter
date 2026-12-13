@@ -19,6 +19,17 @@ from global_rewriter.logging_setup import register_secret, sanitize_text
 logger = logging.getLogger("global_rewriter.llm")
 
 
+def is_loopback_url(base_url: str) -> bool:
+    """Classify the HTTP client's actual host without DNS lookups."""
+    try:
+        url = httpx.URL(base_url.strip())
+        if url.scheme not in ("http", "https") or url.userinfo:
+            return False
+        return url.host.lower() == "localhost" or ipaddress.ip_address(url.host).is_loopback
+    except (ValueError, httpx.InvalidURL):
+        return False
+
+
 def _is_ip_literal(host: str) -> tuple[bool, bool]:
     """Return (is_ipv4, is_ipv6) for a hostname or bracketed IPv6 literal."""
     cleaned = host.strip("[]")
@@ -156,6 +167,8 @@ class LLMClient:
     ) -> tuple:
         if has_custom_transport:
             return ("transport",)
+        if is_loopback_url(cfg.base_url):
+            return ("local",)
         if cfg.proxy:
             return ("explicit", cfg.proxy)
         try:
@@ -214,18 +227,15 @@ class LLMClient:
             read=cfg.timeout_seconds,
             write=10.0,
         )
-        kwargs: dict = {
-            "timeout": timeout,
-            "follow_redirects": True,
-        }
+        local = is_loopback_url(cfg.base_url)
+        # A local request must not forward selections via a proxy or a redirect.
+        kwargs: dict = {"timeout": timeout, "follow_redirects": not local, "trust_env": False}
         if transport is not None:
             kwargs["transport"] = transport
-        elif cfg.proxy:
+        elif not local and cfg.proxy:
             kwargs["proxy"] = cfg.proxy
-            kwargs["trust_env"] = False
-        else:
+        elif not local:
             mounts = build_system_proxy_mounts()
-            kwargs["trust_env"] = False
             if mounts:
                 kwargs["mounts"] = mounts
         return httpx.Client(**kwargs)
@@ -277,17 +287,13 @@ class LLMClient:
     ) -> list[str]:
         """Fetch available model IDs from OpenAI-compatible GET /models endpoint."""
         url = cls._models_endpoint(base_url)
-        headers: dict[str, str] = {"Accept": "application/json"}
-        if api_key and api_key.strip():
-            key = api_key.strip()
-            register_secret(key)
-            headers["Authorization"] = f"Bearer {key}"
+        headers = cls._build_headers(base_url, api_key, models=True)
 
         cfg = ApiConfig(base_url=base_url, proxy=proxy, timeout_seconds=timeout_seconds)
         client = cls._build_client(cfg, transport=transport)
         try:
             resp = client.get(url, headers=headers, timeout=timeout_seconds)
-            if resp.status_code >= 400:
+            if resp.status_code >= 300:
                 raise cls._map_http_status(resp.status_code)
             payload = resp.json()
             items = payload.get("data") if isinstance(payload, dict) else None
@@ -347,12 +353,32 @@ class LLMClient:
             temp_client.close()
 
     @staticmethod
-    def _build_headers(api_key: str) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream, application/json",
-        }
+    def _build_headers(
+        base_url: str, api_key: str | None, *, models: bool = False
+    ) -> dict[str, str]:
+        headers = {"Accept": "application/json"}
+        if not models:
+            headers.update({"Content-Type": "application/json", "Accept": "text/event-stream, application/json"})
+        key = (api_key or "").strip()
+        if key:
+            register_secret(key)
+            headers["Authorization"] = f"Bearer {key}"
+        elif not is_loopback_url(base_url):
+            raise LLMError("missing_key", Message("missing_key"))
+        return headers
+
+    def _request_context(
+        self, api_key: str | None, expected_base_url: str | None
+    ) -> tuple[ApiConfig, httpx.Client, dict[str, str]]:
+        with self._lock:
+            # A settings change between credential lookup and a retry must not
+            # send the previous provider's key to a different endpoint.
+            base_url = self._config.base_url
+            if expected_base_url is not None and base_url != expected_base_url:
+                raise LLMError("cancelled", Message("cancelled"))
+            headers = self._build_headers(base_url, api_key)
+            cfg, client = self._acquire_client()
+            return cfg, client, headers
 
     @staticmethod
     def _map_http_status(status_code: int) -> LLMError:
@@ -403,19 +429,13 @@ class LLMClient:
         user_text: str,
         api_key: str | None,
         mode_tag: str = "hotkey",
+        *,
+        expected_base_url: str | None = None,
     ) -> str:
         """Non-streaming completion for hotkey direct replacement (respects timeout_seconds)."""
-        if not api_key or not api_key.strip():
-            raise LLMError(
-                "missing_key",
-                Message("missing_key"),
-            )
-        key = api_key.strip()
-        register_secret(key)
-
         t0 = time.perf_counter()
         for attempt in range(2):
-            cfg, client = self._acquire_client()
+            cfg, client, headers = self._request_context(api_key, expected_base_url)
             payload = {
                 "model": cfg.model,
                 "temperature": cfg.temperature,
@@ -428,11 +448,11 @@ class LLMClient:
             try:
                 resp = client.post(
                     self._endpoint(cfg),
-                    headers=self._build_headers(key),
+                    headers=headers,
                     json=payload,
                     timeout=cfg.timeout_seconds,
                 )
-                if resp.status_code >= 400:
+                if resp.status_code >= 300:
                     err = self._map_http_status(resp.status_code)
                     elapsed_ms = int((time.perf_counter() - t0) * 1000)
                     logger.warning(
@@ -494,19 +514,13 @@ class LLMClient:
         on_chunk: Callable[[str], None],
         cancel_event: threading.Event | None = None,
         mode_tag: str = "popup",
+        *,
+        expected_base_url: str | None = None,
     ) -> str:
         """Stream SSE chunks from Chat Completions API. Supports immediate cancellation."""
-        if not api_key or not api_key.strip():
-            raise LLMError(
-                "missing_key",
-                Message("missing_key"),
-            )
-        key = api_key.strip()
-        register_secret(key)
-
         t0 = time.perf_counter()
         for attempt in range(2):
-            cfg, client = self._acquire_client()
+            cfg, client, headers = self._request_context(api_key, expected_base_url)
             payload = {
                 "model": cfg.model,
                 "temperature": cfg.temperature,
@@ -521,10 +535,10 @@ class LLMClient:
                 with client.stream(
                     "POST",
                     self._endpoint(cfg),
-                    headers=self._build_headers(key),
+                    headers=headers,
                     json=payload,
                 ) as resp:
-                    if resp.status_code >= 400:
+                    if resp.status_code >= 300:
                         err = self._map_http_status(resp.status_code)
                         elapsed_ms = int((time.perf_counter() - t0) * 1000)
                         logger.warning(

@@ -11,7 +11,7 @@
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
 [![Candidate EXE 27.771 MB](https://img.shields.io/badge/Candidate%20EXE-27.771%20MB-1262D6)](#footprint)
 [![Private commit 36.109 MiB](https://img.shields.io/badge/Private%20commit-36.109%20MiB-1262D6)](#footprint)
-[![119 tests](https://img.shields.io/badge/Tests-119%20passed-22863A)](#source)
+[![147 tests](https://img.shields.io/badge/Tests-147%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 [Quick start](#start) · [Data flow](#privacy) · [Verify the EXE](#verify) · [Measurements](#footprint)
@@ -37,7 +37,7 @@ These earlier Chinese previews show the workflow. The candidate adds language an
 
 Allow about two minutes for setup once you have a key or a downloaded local model. For a released build, download `GlobalRewriter.exe` and `SHA256SUMS.txt` from the [same release](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest), [verify the file](#verify), then launch it. No Python installation is needed for the EXE. Right-click the tray icon and choose **Settings and models…**.
 
-**Check the provider before testing.** The app uses one active credential across presets. `REWRITER_API_KEY` overrides Windows Credential Manager. An empty field keeps the saved key. Enter the right credential for the selected endpoint before fetching models, testing or saving.
+**Check the provider before testing.** Remote presets share one credential. `REWRITER_API_KEY` overrides Windows Credential Manager. Leaving a remote key blank keeps the saved key. Check it before fetching models, testing or saving. Loopback endpoints ignore both cloud credential sources.
 
 ### 1. DeepSeek, OpenAI or Gemini
 
@@ -55,7 +55,7 @@ Install [Ollama](https://ollama.com/) and download a [local model](https://ollam
 ollama pull qwen2.5:7b
 ```
 
-Start Ollama. Select **Local Ollama**, use `http://127.0.0.1:11434/v1` and model `qwen2.5:7b`. Leave the proxy field blank. Make sure no cloud key takes precedence. Enter `ollama` as the placeholder, as [Ollama ignores it](https://docs.ollama.com/api/openai-compatibility) but this client requires a nonempty value. Saving it replaces the stored provider key. Turn off **Use Youdao audio for pronunciation**, test and save. With the model on disk and local inference selected, you can disconnect and use translation, writing, dictionary generation and Windows SAPI entirely offline, with no hosted API fee.
+Start Ollama. Select **Local Ollama**, check `http://127.0.0.1:11434/v1` and choose `qwen2.5:7b`. **Leave the API key blank.** Model discovery, connection tests, translation and writing omit the authorization header and leave your cloud credential untouched. Loopback requests bypass proxies and redirects. If another local service requires a key, a manually entered key applies only to that endpoint for this session. Turn off **Use Youdao audio for pronunciation**, test and save. With a downloaded local model and Windows SAPI, you can work completely offline without hosted API fees.
 
 **First check** — Select a sentence in an editor and click the floating icon. Try **Translate**, then **Write → Diff**. Double-click an English word on a supported read-only browser page to open a card.
 
@@ -126,7 +126,7 @@ The table summarizes the linked project documentation. **—** means the exact w
 
 | Project | Platform | Bring an API key? | Screenshot OCR | Word diff | Browser double-click + Anki | Plugins | Stack and focus | License |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **GlobalRewriter** | Windows 11 only | Cloud yes, local placeholder | No | Yes | Yes, TSV import | No | PyQt5 + Win32, single tray EXE | MIT |
+| **GlobalRewriter** | Windows 11 only | Cloud yes, local Ollama no | No | Yes | Yes, TSV import | No | PyQt5 + Win32, single tray EXE | MIT |
 | [STranslate](https://github.com/STranslate/STranslate) | Windows | Depends on service, [local options](https://stranslate.zggsong.com/) | Yes | — | Vocabulary tools, exact pair — | [Yes](https://stranslate.zggsong.com/plugins/) | WPF, multi-service translation | MIT |
 | [WritingTools](https://github.com/theJayTea/WritingTools) | Windows, Linux, macOS | Cloud yes, local optional | — | — | — | — | [Python + PySide6](https://github.com/theJayTea/WritingTools/blob/main/Windows_and_Linux/requirements.txt), Swift on Mac, system-wide writing | GPL-3.0 |
 | [nextai-translator](https://github.com/nextai-translator/nextai-translator) | Windows, macOS, Linux, browser | Yes for documented cloud setup | Screenshot translation | — | Vocabulary book, exact pair — | — | [Tauri + React](https://github.com/nextai-translator/nextai-translator/blob/main/package.json), desktop and browser | [AGPL-3.0](https://github.com/nextai-translator/nextai-translator/blob/main/LICENSE) |
@@ -137,7 +137,7 @@ The table summarizes the linked project documentation. **—** means the exact w
 
 Five direct runtime dependencies support the tray app. PyQt5 builds the interface, httpx streams model responses, keyring accesses Windows Credential Manager, and comtypes and pywin32 connect to Windows. The client uses Win32 input hooks, UI Automation and per-monitor DPI awareness. There is no embedded browser engine.
 
-One local **1.1.0 candidate** build on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
+One local **1.1.0 candidate** build (`6b0d4c7`) on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
 
 | Metric | Observed result |
 | --- | --- |
@@ -162,7 +162,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-Exit from the tray first. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. The candidate passed **119 tests** including Windows integration tests.
+Exit from the tray first. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. The candidate passed **147 tests** including Windows integration tests.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt

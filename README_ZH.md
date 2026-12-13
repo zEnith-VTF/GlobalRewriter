@@ -11,7 +11,7 @@
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
 [![Candidate EXE 27.771 MB](https://img.shields.io/badge/Candidate%20EXE-27.771%20MB-1262D6)](#footprint)
 [![Private commit 36.109 MiB](https://img.shields.io/badge/Private%20commit-36.109%20MiB-1262D6)](#footprint)
-[![119 tests](https://img.shields.io/badge/Tests-119%20passed-22863A)](#source)
+[![147 tests](https://img.shields.io/badge/Tests-147%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 [快速开始](#start) · [数据流向](#privacy) · [校验 EXE](#verify) · [实测基准](#footprint)
@@ -37,7 +37,7 @@
 
 已有 API Key 或已下载本地模型时，以下任一路径约需两分钟。使用发布版时，请从[同一次发布](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)下载 `GlobalRewriter.exe` 和 `SHA256SUMS.txt`，[校验文件](#verify)后启动。单文件包无需安装 Python。右键托盘图标，打开**设置与切换模型…**。
 
-**测试前先核对服务商。** 预设共用一份当前凭据。`REWRITER_API_KEY` 的优先级高于 Windows 凭据管理器，输入框留空会保留已存的 Key。拉取模型、测试或保存前，请确认凭据与当前接口匹配。
+**测试前先核对服务商。** 远程预设共用一份凭据。`REWRITER_API_KEY` 的优先级高于 Windows 凭据管理器。远程接口留空会保留已存的 Key，拉取模型、测试或保存前请核对凭据。本机回环地址不会使用这两种云端凭据。
 
 ### 1. DeepSeek、OpenAI 或 Gemini
 
@@ -55,7 +55,7 @@
 ollama pull qwen2.5:7b
 ```
 
-启动 Ollama，选择**本地 Ollama**，使用 `http://127.0.0.1:11434/v1` 和模型 `qwen2.5:7b`。代理留空，确认没有优先生效的云端 Key。填入占位值 `ollama`，本客户端要求非空，[Ollama 会忽略这个值](https://docs.ollama.com/api/openai-compatibility)。保存会覆盖此前存储的服务商 Key。关闭**启用在线词典发音**，测试并保存。模型下载完成且选定本地推理后，可以断网使用翻译、写作、生成词典释义和 Windows SAPI 朗读，全程本地运行，无云端 API 费用。
+启动 Ollama，选择**本地 Ollama**，核对 `http://127.0.0.1:11434/v1` 和模型 `qwen2.5:7b`。**API Key 留空即可**。拉取列表、测试连接、翻译和写作都不会发送认证头，也不会覆盖云端凭据。本机回环请求直连，不经过代理或重定向。如果其他本地服务要求 Key，手动输入的值仅对本次会话的当前地址生效。关闭**启用在线词典发音**，测试并保存。使用已下载的本地模型和 Windows SAPI 时可完全断网运行，无云端 API 费用。
 
 **首次体验**　选中编辑器里的一句话，点击浮动图标。先试**翻译**，再试**写作 → 对比**。在支持的浏览器只读网页中双击一个英文单词即可打开词典卡片。
 
@@ -126,7 +126,7 @@ if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
 
 | 项目 | 平台 | 是否自备 API Key | 截图 OCR | 逐词对比 | 浏览器双击查词 + Anki | 插件 | 技术栈与定位 | 协议 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **GlobalRewriter** | 仅 Windows 11 | 云端需要，本机用占位值 | 无 | 有 | 有，TSV 导入 | 无 | PyQt5 + Win32，单文件托盘应用 | MIT |
+| **GlobalRewriter** | 仅 Windows 11 | 云端需要，本机 Ollama 无需 | 无 | 有 | 有，TSV 导入 | 无 | PyQt5 + Win32，单文件托盘应用 | MIT |
 | [STranslate](https://github.com/STranslate/STranslate) | Windows | 取决于服务，有[本地选项](https://stranslate.zggsong.com/) | 有 | — | 有生词工具，完整组合 — | [有](https://stranslate.zggsong.com/plugins/) | WPF，多服务翻译 | MIT |
 | [WritingTools](https://github.com/theJayTea/WritingTools) | Windows、Linux、macOS | 云端需要，本地可选 | — | — | — | — | [Python + PySide6](https://github.com/theJayTea/WritingTools/blob/main/Windows_and_Linux/requirements.txt)，Mac 用 Swift，全局写作 | GPL-3.0 |
 | [nextai-translator](https://github.com/nextai-translator/nextai-translator) | Windows、macOS、Linux、浏览器 | 文档中的云端方案需要 | 支持截图翻译 | — | 有生词本，完整组合 — | — | [Tauri + React](https://github.com/nextai-translator/nextai-translator/blob/main/package.json)，桌面与浏览器 | [AGPL-3.0](https://github.com/nextai-translator/nextai-translator/blob/main/LICENSE) |
@@ -137,7 +137,7 @@ if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
 
 托盘应用使用五个直接运行时依赖。PyQt5 构建界面，httpx 流式获取模型响应，keyring 对接 Windows 凭据管理器，comtypes 与 pywin32 连接系统能力。客户端使用 Win32 输入钩子、UI Automation 和逐显示器 DPI 感知，无内嵌浏览器引擎。
 
-以下为一次 **1.1.0 候选版**本地实测。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
+以下为一次 **1.1.0 候选版**（`6b0d4c7`）本地实测。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
 
 | 指标 | 实测结果 |
 | --- | --- |
@@ -162,7 +162,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-先从托盘退出程序。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。候选版通过 **119 项测试**，包含 Windows 集成测试。
+先从托盘退出程序。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。候选版通过 **147 项测试**，包含 Windows 集成测试。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt

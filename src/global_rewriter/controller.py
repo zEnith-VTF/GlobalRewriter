@@ -28,7 +28,7 @@ from global_rewriter.config import (
     update_ui_settings_in_config,
 )
 from global_rewriter.dict_store import DictionaryStore
-from global_rewriter.llm_client import LLMClient, LLMError
+from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
 from global_rewriter.prompts import (
     MODE_LABELS,
     MODE_TO_WRITE_TONE,
@@ -187,6 +187,7 @@ class AppController(QObject):
         set_language(self._config.ui.ui_language)
         self._state: UiState = load_state(self._state_path)
 
+        self._local_credential: tuple[str, str] | None = None
         self._llm = llm_client or LLMClient(self._config.api)
         self._clipboard = clipboard or ClipboardManager()
         self._uia = uia_worker or UIAutomationWorker()
@@ -301,7 +302,7 @@ class AppController(QObject):
             self._tray.notify(f"{APP_NAME} — {tr('hotkey_conflict')}", msg, is_error=True)
         elif startup_warnings:
             self._tray.notify(APP_NAME, startup_warnings[0], is_error=True)
-        else:
+        elif not is_loopback_url(self._config.api.base_url):
             api_key, _ = get_api_key()
             if not api_key:
                 self._tray.notify(
@@ -309,6 +310,13 @@ class AppController(QObject):
                     tr("started"),
                     is_error=False,
                 )
+
+    def _request_credentials(self) -> tuple[str, str | None]:
+        base_url = self._config.api.base_url
+        if is_loopback_url(base_url):
+            local = self._local_credential
+            return base_url, local[1] if local and local[0] == base_url else None
+        return base_url, get_api_key()[0]
 
     @property
     def floating_enabled(self) -> bool:
@@ -600,11 +608,12 @@ class AppController(QObject):
         def _stream_worker() -> None:
             t0 = time.perf_counter()
             try:
-                api_key, _ = get_api_key()
+                base_url, api_key = self._request_credentials()
                 full_text = self._llm.stream_completion(
                     system_prompt=system_prompt,
                     user_text=source_text,
                     api_key=api_key,
+                    expected_base_url=base_url,
                     on_chunk=lambda c: self._sig_stream_chunk.emit(req_id, c),
                     cancel_event=cancel_event,
                     mode_tag=mode_tag,
@@ -758,12 +767,13 @@ class AppController(QObject):
         self._sig_hotkey_busy.emit(True, cx, cy, "")
 
         try:
-            api_key, _ = get_api_key()
+            base_url, api_key = self._request_credentials()
             system_prompt = build_hotkey_prompt(mode, self._config.prompts)
             rewritten = self._llm.complete_once(
                 system_prompt=system_prompt,
                 user_text=selected_text,
                 api_key=api_key,
+                expected_base_url=base_url,
                 mode_tag=f"hotkey:{mode}",
             )
         except LLMError as exc:
@@ -966,7 +976,12 @@ class AppController(QObject):
         set_language(preference)
 
     def _on_open_settings(self) -> None:
-        dlg = SettingsDialog(self._config.api, ui_config=self._config.ui)
+        local = self._local_credential
+        dlg = SettingsDialog(
+            self._config.api,
+            ui_config=self._config.ui,
+            local_api_key=local[1] if local and local[0] == self._config.api.base_url else None,
+        )
         dlg.open_config_file_requested.connect(self._on_open_config)
         if dlg.exec_() == dlg.Accepted:
             try:
@@ -984,6 +999,9 @@ class AppController(QObject):
                 return
 
             new_cfg, _ = load_config(self._config_path)
+            self._local_credential = None
+            if is_loopback_url(new_cfg.api.base_url) and dlg.result_local_api_key:
+                self._local_credential = (new_cfg.api.base_url, dlg.result_local_api_key)
             api_changed = new_cfg.api != self._config.api
             language_changed = new_cfg.ui != self._config.ui
             self._config = new_cfg
@@ -1015,6 +1033,8 @@ class AppController(QObject):
 
     def _on_reload_config(self) -> None:
         new_cfg, warnings = load_config(self._config_path)
+        if new_cfg.api.base_url != self._config.api.base_url:
+            self._local_credential = None
         if new_cfg.api != self._config.api:
             self._llm.update_config(new_cfg.api)
         self._config = new_cfg
@@ -1032,6 +1052,9 @@ class AppController(QObject):
         logger.info("Reloaded configuration (conflicts=%d, warnings=%d)", len(conflicts), len(warnings))
 
     def _on_set_api_key(self) -> None:
+        if is_loopback_url(self._config.api.base_url):
+            self._on_open_settings()
+            return
         dlg = ApiKeyDialog()
         if dlg.exec_() == dlg.Accepted:
             api_key, source = get_api_key()

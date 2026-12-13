@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import ipaddress
 import threading
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 from PyQt5.QtCore import QSignalBlocker, QPointF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen
@@ -26,7 +24,7 @@ from PyQt5.QtWidgets import (
 from global_rewriter import APP_NAME
 from global_rewriter.config import ApiConfig, UiConfig
 from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
-from global_rewriter.llm_client import LLMClient, LLMError
+from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
 from global_rewriter.secrets_store import (
     ENV_VAR_NAME,
     delete_api_key,
@@ -38,20 +36,7 @@ from global_rewriter.win32_dpi import apply_win11_dark_rounded
 
 
 def needs_http_warning(base_url: str) -> bool:
-    """Check the actual URL host without resolving DNS or contacting the endpoint."""
-    try:
-        parts = urlsplit(base_url.strip())
-        if parts.scheme != "http":
-            return False
-        host = parts.hostname or ""
-    except ValueError:
-        return base_url.strip().lower().startswith("http://")
-    if host.lower() == "localhost":
-        return False
-    try:
-        return not ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return True
+    return base_url.strip().lower().startswith("http://") and not is_loopback_url(base_url)
 
 
 class _DarkChevronCombo(QComboBox):
@@ -210,10 +195,12 @@ class SettingsDialog(QDialog):
     open_config_file_requested = pyqtSignal()
 
     def __init__(
-        self, api_config: ApiConfig, parent=None, *, ui_config: UiConfig | None = None
+        self, api_config: ApiConfig, parent=None, *, ui_config: UiConfig | None = None,
+        local_api_key: str | None = None,
     ) -> None:
         super().__init__(parent)
         self._initial_cfg = api_config
+        self.result_local_api_key = local_api_key if is_loopback_url(api_config.base_url) else None
         self._initial_ui = ui_config or UiConfig(ui_language=language_events.preference)
         self.result_ui_language = self._initial_ui.ui_language
         self.result_dictionary_language = self._initial_ui.dictionary_language
@@ -239,6 +226,9 @@ class SettingsDialog(QDialog):
 
         self._build_ui()
         self._load_initial_values()
+        self._base_url_edit.textChanged.connect(self._on_endpoint_changed)
+        if self.result_local_api_key:
+            self._key_edit.setText(self.result_local_api_key)
         self.retranslate()
         language_events.changed.connect(self.retranslate)
 
@@ -436,10 +426,10 @@ class SettingsDialog(QDialog):
         self._http_warning.setMinimumHeight(self._http_warning.heightForWidth(content_width))
         self._fetch_btn.setText(tr("fetch"))
         self._fetch_btn.setToolTip(tr("fetch_tip"))
-        self._key_edit.setPlaceholderText(tr("key_keep"))
+        self._key_edit.setPlaceholderText(tr("key_optional" if self._local else "key_keep"))
         self._key_toggle_btn.setText(tr("hide" if self._key_toggle_btn.isChecked() else "show"))
         self._key_clear_btn.setText(tr("clear"))
-        self._key_status_label.setText(render(self._key_status))
+        self._show_key_status()
         self._proxy_edit.setPlaceholderText(tr("proxy_hint"))
         self._online_pronunciation.setText(tr("online"))
         self._online_pronunciation.setToolTip(tr("online_tip"))
@@ -449,15 +439,32 @@ class SettingsDialog(QDialog):
         self._cancel_btn.setText(tr("cancel"))
         self._save_btn.setText(tr("apply"))
 
+    def _on_endpoint_changed(self, url: str) -> None:
+        # Never carry an unsaved credential across endpoints.
+        self._key_edit.clear()
+        if is_loopback_url(url) != self._local:
+            self._refresh_key_status()
+
     def _refresh_key_status(self) -> None:
-        key, source = get_api_key()
-        if source == "env":
+        self._local = is_loopback_url(self._base_url_edit.text())
+        self._key_edit.setPlaceholderText(tr("key_optional" if self._local else "key_keep"))
+        key, source = (None, "local") if self._local else get_api_key()
+        if source == "local":
+            self._key_status = Message("key_local")
+        elif source == "env":
             self._key_status = Message("key_env", name=ENV_VAR_NAME, mask=mask_api_key(key))
         elif source == "keyring":
             self._key_status = Message("key_store", mask=mask_api_key(key))
         else:
-            self._key_status = Message("key_local")
-        self._key_status_label.setText(render(self._key_status))
+            self._key_status = Message("key_empty")
+        self._show_key_status()
+
+    def _show_key_status(self) -> None:
+        label = self._key_status_label
+        label.setText(render(self._key_status))
+        label.ensurePolished()
+        # The form may already be visible when a new locale or endpoint wraps the hint.
+        label.setMinimumHeight(label.heightForWidth(max(360, label.width())))
 
     def _set_status(self, message: str, kind: str = "info") -> None:
         self._status_message = message
@@ -485,10 +492,15 @@ class SettingsDialog(QDialog):
         typed = self._key_edit.text().strip()
         if typed:
             return typed
+        if self._local:
+            return None
         stored, _ = get_api_key()
         return stored
 
     def _on_clear_key(self) -> None:
+        if self._local:
+            self._key_edit.clear()
+            return
         try:
             delete_api_key()
             self._key_edit.clear()
@@ -572,7 +584,10 @@ class SettingsDialog(QDialog):
             return
 
         new_key = self._key_edit.text().strip()
-        if new_key:
+        if is_loopback_url(base_url):
+            self.api_key_changed = self.result_local_api_key != (new_key or None)
+            self.result_local_api_key = new_key or None
+        elif new_key:
             try:
                 set_api_key(new_key)
                 self.api_key_changed = True

@@ -99,9 +99,10 @@ _COPY = {
     "fetch_tip": ("从当前接口的 /models 端点获取可用模型", "List models from the current /models endpoint"),
     "key_label": ("API Key", "API key"),
     "key_keep": ("留空保留原 Key，输入新 Key 则加密保存", "Leave blank to keep the current key"),
+    "key_optional": ("本地 Ollama 可留空", "Optional for local Ollama"),
     "key_local": (
-        "尚未配置 API Key。本地 Ollama 可留空或填写 ollama。",
-        "No API key set. For local Ollama, leave blank or enter ollama.",
+        "本机地址不使用云端凭据。手动输入的 Key 仅在本次会话的当前地址生效。",
+        "Local endpoints ignore cloud credentials. A key entered here applies only to this endpoint for this session.",
     ),
     "proxy": ("HTTP 代理", "HTTP proxy"),
     "proxy_hint": ("留空跟随系统代理，或填 http://127.0.0.1:10808", "Blank for system proxy, or http://127.0.0.1:10808"),
