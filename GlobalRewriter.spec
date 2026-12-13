@@ -18,6 +18,7 @@ excludes = [
     "unittest",
     "pytest",
     "psutil",
+    "PIL",  # Only scripts/render_previews.py uses Pillow.
     "PyQt5.QtWebEngine",
     "PyQt5.QtWebEngineWidgets",
     "PyQt5.QtWebEngineCore",

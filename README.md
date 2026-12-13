@@ -9,8 +9,8 @@
 [![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
-[![Candidate EXE 27.771 MB](https://img.shields.io/badge/Candidate%20EXE-27.771%20MB-1262D6)](#footprint)
-[![Private commit 36.109 MiB](https://img.shields.io/badge/Private%20commit-36.109%20MiB-1262D6)](#footprint)
+[![Portable EXE 27.773 MB](https://img.shields.io/badge/Portable%20EXE-27.773%20MB-1262D6)](#footprint)
+[![Private commit 36.234 MiB](https://img.shields.io/badge/Private%20commit-36.234%20MiB-1262D6)](#footprint)
 [![147 tests](https://img.shields.io/badge/Tests-147%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
@@ -21,8 +21,6 @@
 [Quick start](#start) · [Data flow](#privacy) · [Verify the EXE](#verify) · [Measurements](#footprint)
 
 </div>
-
-This page describes the **unreleased 1.1.0 candidate**. The latest stable download may have fewer features. [Run from source](#source) to try this revision.
 
 <p align="center">
   <img src="docs/images/preview_floating_badge.png" alt="Floating icon beside selected text" width="460" />
@@ -141,16 +139,16 @@ The table summarizes the linked project documentation. **—** means the exact w
 
 Five direct runtime dependencies support the tray app. PyQt5 builds the interface, httpx streams model responses, keyring accesses Windows Credential Manager, and comtypes and pywin32 connect to Windows. The client uses Win32 input hooks, UI Automation and per-monitor DPI awareness. There is no embedded browser engine.
 
-One local **1.1.0 candidate** build (`6b0d4c7`) on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
+One local **v1.1.0** build on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
 
 | Metric | Observed result |
 | --- | --- |
-| Single-file EXE | 27,770,842 bytes = 26.484 MiB = 27.771 MB, rounded |
-| [Private commit](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,863,424 bytes (36.109 MiB) |
-| [Working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64), summed | 77,352,960 bytes (73.770 MiB) |
-| Idle CPU, machine-normalized | 0.000000% observed over 8.0029 s after 18 s of settling |
+| Single-file EXE | 27,772,511 bytes = 26.486 MiB = 27.773 MB, rounded |
+| [Private commit](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,994,496 bytes (36.234 MiB) |
+| [Working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64), summed | 77,332,480 bytes (73.750 MiB) |
+| Idle CPU, machine-normalized | 0.000000% observed over 8.014 s after 18 s of settling |
 
-The [measurement script](scripts/measure_footprint.ps1) uses an isolated profile under `build/footprint/`. The tray and hooks load with input processing paused, shortcuts unregistered and credential and startup-setting checks skipped. No translations run. The Qt event loop quits normally after 30 seconds. Both the one-file launcher and GUI child are included. `PrivateMemorySize64` counts private committed bytes, including memory that may be paged out. `WorkingSet64` counts resident pages and may double-count shared pages when summed. Memory is a snapshot at the end of the sample. CPU is the sum of CPU-time deltas divided by elapsed time and logical processor count, multiplied by 100. No CPU-time increment was measurable in this interval. This is a single observation, not a guarantee.
+The [measurement script](scripts/measure_footprint.ps1) uses an isolated profile under `build/footprint/`. The tray and hooks load with input processing paused, shortcuts unregistered and credential and startup-setting checks skipped. No translations run. The Qt event loop quits normally after 30 seconds. Both the one-file launcher and GUI child are included. `PrivateMemorySize64` counts private committed bytes, including memory that may be paged out. `WorkingSet64` counts resident pages and may double-count shared pages when summed. Memory is a snapshot at the end of the sample. CPU is the sum of CPU-time deltas divided by elapsed time and logical processor count, multiplied by 100. No CPU-time increment was measurable in this interval. Other runs can differ.
 
 <a id="source"></a>
 ## Run from source, test and reproduce
@@ -166,7 +164,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-Exit from the tray first. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. The candidate passed **147 tests** including Windows integration tests.
+Exit from the tray first. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. Version 1.1.0 passed **147 tests** including Windows integration tests.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt

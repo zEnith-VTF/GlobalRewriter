@@ -5,7 +5,7 @@
 | Version | Maintenance |
 | --- | --- |
 | Latest stable release | Target for security fixes |
-| Current development branch | Reports welcome, including issues in the unreleased 1.1.0 candidate |
+| Current development branch (`main`) | Reports welcome for changes under development |
 | Earlier releases | No separate backport commitment. Please check the latest release. |
 
 Use the [release list](https://github.com/zEnith-VTF/GlobalRewriter/releases) to identify the latest stable version.
@@ -20,7 +20,8 @@ Never post real keys, Authorization headers, private prompts, selected text, mod
 
 ## Data and trust boundaries
 
-- The app uses Windows Credential Manager or `REWRITER_API_KEY`. The environment value wins. A plaintext `api_key` in TOML is ignored with a warning, but the original file still contains what you typed. Keep secrets out of prompts, proxy URLs and configuration.
+- Remote endpoints use Windows Credential Manager or `REWRITER_API_KEY`. The environment value wins. Loopback endpoints ignore both sources. A local key entered in Settings is held in memory only for that endpoint and session.
+- A plaintext `api_key` in TOML is ignored with a warning, but the original file still contains what you typed. Keep secrets out of prompts, proxy URLs and configuration.
 - Translation and rewriting send the selection and instructions to your configured endpoint. Check the destination before testing or switching providers. The non-loopback HTTP warning is advisory. Use HTTPS for remote services.
 - Online dictionary audio is enabled by default. A playback request on a cache miss sends the word to Youdao. Disable online pronunciation to use Windows SAPI only.
 - Dictionary entries, starred words, configuration and exports may contain personal information. Treat them as private. Logging uses redaction, but review even short excerpts for paths, endpoints and identifying information before sharing them.
