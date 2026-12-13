@@ -10,6 +10,9 @@ temperature = 0.3
 timeout_seconds = 20
 # HTTP 代理，例如 "http://127.0.0.1:10808"；留空则跟随系统代理或走直连（全局 TUN 时可留空）
 proxy = ""
+# 在线词典发音默认开启，向 dict.youdao.com 发送单词，失败时回退到本机 Windows SAPI。
+# 可在设置中关闭或取消下行注释并改为 false。关闭后仅用本机 SAPI，不联网发音，也不读写在线音频缓存。
+# online_pronunciation = true
 
 [floating_icon]
 enabled = true

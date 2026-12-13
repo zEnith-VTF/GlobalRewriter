@@ -908,6 +908,7 @@ class AppController(QObject):
             ctx.text.strip(),
             accent=accent,
             proxy=self._config.api.proxy,
+            online_enabled=self._config.api.online_pronunciation,
         )
 
     def _on_toggle_favorite(self, definition_text: str) -> None:
@@ -955,6 +956,7 @@ class AppController(QObject):
                     model=dlg.result_model,
                     proxy=dlg.result_proxy,
                     config_path=self._config_path,
+                    online_pronunciation=dlg.result_online_pronunciation,
                 )
             except Exception as exc:
                 self._tray.notify(APP_NAME, f"保存配置失败：{exc}", is_error=True)

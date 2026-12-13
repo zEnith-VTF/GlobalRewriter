@@ -137,6 +137,7 @@ class ApiConfig:
     temperature: float = 0.3
     timeout_seconds: float = 20.0
     proxy: str = ""
+    online_pronunciation: bool = True
 
 
 @dataclass(frozen=True)
@@ -248,7 +249,8 @@ def _render_fallback_toml() -> str:
         'model = "gpt-4o-mini"\n'
         "temperature = 0.3\n"
         "timeout_seconds = 20\n"
-        'proxy = ""\n\n'
+        'proxy = ""\n'
+        f"online_pronunciation = {str(ApiConfig.online_pronunciation).lower()}\n\n"
         "[floating_icon]\n"
         "enabled = true\n"
         "alt_only = false\n"
@@ -357,6 +359,9 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         temperature=_as_float(api_raw.get("temperature"), 0.3, 0.0, 2.0),
         timeout_seconds=_as_float(api_raw.get("timeout_seconds"), 20.0, 3.0, 120.0),
         proxy=_as_optional_str(api_raw.get("proxy"), ""),
+        online_pronunciation=_as_bool(
+            api_raw.get("online_pronunciation"), ApiConfig.online_pronunciation
+        ),
     )
 
     fi_raw = (
@@ -438,8 +443,10 @@ def update_api_settings_in_config(
     model: str,
     proxy: str,
     config_path: Path | None = None,
+    *,
+    online_pronunciation: bool | None = None,
 ) -> Path:
-    """Update [api] base_url/model/proxy in config.toml while preserving all comments & formatting."""
+    """Update the supplied [api] settings, leaving unspecified options in place."""
     target = ensure_config_file(config_path)
     raw = target.read_text(encoding="utf-8-sig")
     lines = raw.splitlines(keepends=True)
@@ -449,13 +456,15 @@ def update_api_settings_in_config(
         "model": _toml_quote(model.strip()),
         "proxy": _toml_quote(proxy.strip()),
     }
+    if online_pronunciation is not None:
+        updates["online_pronunciation"] = "true" if online_pronunciation else "false"
     written: set[str] = set()
     in_api = False
     api_insert_idx: int | None = None
     out: list[str] = []
 
     section_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
-    key_re = re.compile(r"^(\s*)(base_url|model|proxy)(\s*=\s*)(.*)$")
+    key_re = re.compile(r"^(\s*)(\w+)(\s*=\s*)(.*)$")
 
     for line in lines:
         sec_m = section_re.match(line)
@@ -474,15 +483,23 @@ def update_api_settings_in_config(
 
         if in_api:
             km = key_re.match(line)
-            if km:
-                indent, key_name, eq_part, _ = km.groups()
+            if km and km[2] in updates:
+                indent, key_name, eq_part, old_value = km.groups()
                 newline = "\r\n" if line.endswith("\r\n") else "\n"
-                out.append(f"{indent}{key_name}{eq_part}{updates[key_name]}{newline}")
+                value = updates[key_name]
+                if key_name == "online_pronunciation":
+                    old_value = old_value.rstrip("\r\n")
+                    comment = re.fullmatch(r"(?:true|false)(\s*#.*)", old_value)
+                    if comment:
+                        value += comment[1]
+                out.append(f"{indent}{key_name}{eq_part}{value}{newline}")
                 written.add(key_name)
                 continue
         out.append(line)
 
     if in_api:
+        if written != updates.keys() and not out[-1].endswith("\n"):
+            out.append("\n")
         for k, v in updates.items():
             if k not in written:
                 out.append(f"{k} = {v}\n")

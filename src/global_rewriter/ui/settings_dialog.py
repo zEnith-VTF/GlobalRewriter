@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from PyQt5.QtCore import QPointF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -78,7 +79,7 @@ QDialog {
     font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
     font-size: 13px;
 }
-QLabel {
+QLabel, QCheckBox {
     color: #D2D5DC;
 }
 QLabel#TitleLabel {
@@ -188,6 +189,7 @@ class SettingsDialog(QDialog):
         self.result_base_url = api_config.base_url
         self.result_model = api_config.model
         self.result_proxy = api_config.proxy
+        self.result_online_pronunciation = api_config.online_pronunciation
         self.api_key_changed = False
 
         self.setWindowTitle(f"{APP_NAME} — 模型与接口设置")
@@ -278,6 +280,12 @@ class SettingsDialog(QDialog):
         self._proxy_edit.setPlaceholderText("留空自动跟随系统代理 / TUN，或填 http://127.0.0.1:10808")
         form.addRow("HTTP 代理", self._proxy_edit)
 
+        self._online_pronunciation = QCheckBox(
+            "启用在线词典发音（有道音频，关闭后仅用本机 SAPI）", self
+        )
+        self._online_pronunciation.setToolTip("在线发音会将单词发送至 dict.youdao.com")
+        form.addRow(self._online_pronunciation)
+
         root.addLayout(form)
 
         # Test connection strip
@@ -331,6 +339,7 @@ class SettingsDialog(QDialog):
             self._preset_combo.setCurrentIndex(matched_idx)
             self._base_url_edit.setText(cur_url)
             self._proxy_edit.setText(self._initial_cfg.proxy)
+            self._online_pronunciation.setChecked(self._initial_cfg.online_pronunciation)
 
             self._populate_models(PROVIDER_PRESETS[matched_idx].models, self._initial_cfg.model)
         finally:
@@ -482,4 +491,5 @@ class SettingsDialog(QDialog):
         self.result_base_url = base_url
         self.result_model = model
         self.result_proxy = proxy
+        self.result_online_pronunciation = self._online_pronunciation.isChecked()
         self.accept()
