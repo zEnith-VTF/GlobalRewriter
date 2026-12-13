@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
+from global_rewriter.i18n import tr
 from global_rewriter import dict_store
 from global_rewriter.dict_store import DictionaryStore, normalize_word_key
 from global_rewriter.diff_view import render_inline_diff_html, tokenize_for_diff
@@ -60,7 +61,7 @@ def test_vocabulary_favorites_and_exports(tmp_path: Path) -> None:
     md_path = tmp_path / "out" / "vocab.md"
     assert reloaded.export_favorites(md_path) == 2
     md_text = md_path.read_text(encoding="utf-8")
-    assert "# GlobalRewriter 生词本" in md_text
+    assert f"# GlobalRewriter {tr('vocab')}" in md_text
     assert "## era" in md_text
     assert "## ephemeral" in md_text
 

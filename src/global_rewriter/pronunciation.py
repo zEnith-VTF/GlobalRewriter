@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 
 from global_rewriter import APP_NAME
+from global_rewriter.config import ApiConfig
 from global_rewriter.llm_client import build_system_proxy_mounts
 
 logger = logging.getLogger("global_rewriter.audio")
@@ -111,16 +112,22 @@ def play_word_pronunciation_async(
     word: str,
     accent: str = "us",
     proxy: str = "",
+    *,
+    online_enabled: bool = ApiConfig.online_pronunciation,
 ) -> None:
-    """Play word pronunciation asynchronously on a daemon thread without blocking UI."""
+    """Play asynchronously, bypassing both the audio cache and HTTP when offline."""
     cleaned = word.strip()
     if not cleaned:
         return
 
     def _worker() -> None:
-        mp3 = _fetch_pronunciation_mp3(cleaned, accent=accent, proxy=proxy)
-        if mp3 is not None and _play_mp3_via_mci(mp3):
-            return
+        if online_enabled:
+            try:
+                mp3 = _fetch_pronunciation_mp3(cleaned, accent=accent, proxy=proxy)
+                if mp3 is not None and _play_mp3_via_mci(mp3):
+                    return
+            except OSError as exc:
+                logger.debug("Pronunciation cache or playback unavailable: %s", type(exc).__name__)
         _speak_offline_sapi(cleaned)
 
     threading.Thread(

@@ -10,6 +10,8 @@ from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass, field
 
+from global_rewriter.i18n import tr
+
 logger = logging.getLogger("global_rewriter.clipboard")
 
 user32 = ctypes.windll.user32
@@ -271,12 +273,12 @@ class ClipboardManager:
         """Write Unicode text to clipboard and return the new sequence number."""
         with self._lock:
             if not self._open_with_retry():
-                raise OSError("无法打开系统剪贴板")
+                raise OSError(tr("clipboard_open"))
             try:
                 user32.EmptyClipboard()
                 encoded = (text + "\x00").encode("utf-16-le")
                 if not self._set_raw_format(CF_UNICODETEXT, encoded):
-                    raise OSError("写入系统剪贴板失败")
+                    raise OSError(tr("clipboard_write"))
                 if exclude_from_history:
                     self._attach_history_exclusion()
             finally:

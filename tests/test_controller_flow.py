@@ -11,7 +11,8 @@ import httpx
 import pytest
 from PyQt5.QtWidgets import QApplication
 
-from global_rewriter.config import ApiConfig
+from global_rewriter.i18n import dictionary_language, tr
+from global_rewriter.config import ApiConfig, load_config, update_api_settings_in_config
 from global_rewriter.controller import (
     AppController,
     SelectionContext,
@@ -22,6 +23,7 @@ from global_rewriter.controller import (
 )
 from global_rewriter.llm_client import LLMClient
 from global_rewriter.secrets_store import mask_api_key
+from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.win32_input import SelectionGestureEvent
 
 
@@ -40,7 +42,7 @@ def test_validate_selection_text_bounds() -> None:
 
 
 def test_mask_api_key() -> None:
-    assert mask_api_key(None) == "未配置"
+    assert mask_api_key(None) == tr("key_missing")
     assert mask_api_key("short") == "•••••"
     assert mask_api_key("sk-1234567890abcd") == "sk-1••••••••abcd"
 
@@ -182,7 +184,7 @@ def test_hotkey_offline_failure_does_not_touch_original_text(
         # Original text must NEVER be touched on network error!
         mock_cb.paste_and_restore.assert_not_called()
         assert ctrl._last_undo is None
-        assert any(is_err and "网络" in msg for _, msg, is_err in notifications)
+        assert any(is_err and tr("network") in msg for _, msg, is_err in notifications)
     finally:
         ctrl.shutdown()
 
@@ -409,7 +411,9 @@ def test_webpage_double_click_auto_translate_rules_and_flow(
         assert ctrl._popup.active_tab == "translate"
         assert ctrl._state.last_tab == "write"
         assert "时代" in ctrl._popup._output_view.toPlainText()
-        assert captured_prompts and captured_prompts[0] == ctrl._config.prompts.word_lookup
+        prompts = ctrl._config.prompts
+        expected = prompts.word_lookup_en if dictionary_language() == "en" else prompts.word_lookup
+        assert captured_prompts and captured_prompts[0] == expected
     finally:
         ctrl.shutdown()
 
@@ -509,10 +513,60 @@ def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeyp
 
         assert llm_calls["count"] == 1  # ZERO additional API requests!
         assert "机缘巧合" in ctrl2._popup._output_view.toPlainText()
-        assert "本地缓存" in ctrl2._popup._status_label.text()
+        assert tr("cached") in ctrl2._popup._status_label.text()
         assert ctrl2._popup._is_favorite is True
     finally:
         ctrl2.shutdown()
+
+
+def test_pronunciation_follows_settings_save_and_reload(qapp, tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "config.toml"
+    play = MagicMock()
+    monkeypatch.setattr("global_rewriter.controller.play_word_pronunciation_async", play)
+    monkeypatch.setattr("global_rewriter.controller.is_autostart_enabled", lambda: False)
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: (None, "none"))
+    monkeypatch.setattr("global_rewriter.ui.settings_dialog.get_api_key", lambda: (None, "none"))
+    monkeypatch.setattr("global_rewriter.controller.TrayManager.notify", MagicMock())
+
+    initial_states = []
+
+    def toggle_and_save(dialog):
+        initial_states.append(dialog._online_pronunciation.isChecked())
+        dialog._online_pronunciation.click()
+        dialog._on_save()
+        return dialog.result()
+
+    monkeypatch.setattr(SettingsDialog, "exec_", toggle_and_save)
+    ctrl = AppController(
+        config_path=path,
+        state_path=tmp_path / "state.json",
+        llm_client=MagicMock(),
+        clipboard=MagicMock(),
+        uia_worker=MagicMock(),
+        start_hooks=False,
+    )
+    try:
+        ctrl._active_selection = SelectionContext("example", 1, 1, "msedge.exe", False, 0, 0)
+        ctrl._on_open_settings()
+        assert load_config(path)[0].api.online_pronunciation is False
+        ctrl._popup._us_audio_btn.click()
+        play.assert_called_once_with("example", accent="us", proxy="", online_enabled=False)
+
+        ctrl._on_open_settings()
+        assert initial_states == [True, False]
+        assert load_config(path)[0].api.online_pronunciation is True
+        ctrl._popup._uk_audio_btn.click()
+        play.assert_called_with("example", accent="uk", proxy="", online_enabled=True)
+
+        api = ctrl._config.api
+        update_api_settings_in_config(
+            api.base_url, api.model, api.proxy, path, online_pronunciation=False
+        )
+        ctrl._tray.reload_config_requested.emit()
+        ctrl._popup._uk_audio_btn.click()
+        play.assert_called_with("example", accent="uk", proxy="", online_enabled=False)
+    finally:
+        ctrl.shutdown()
 
 
 def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path, monkeypatch) -> None:

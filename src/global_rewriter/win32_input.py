@@ -11,6 +11,8 @@ from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass
 
+from global_rewriter.i18n import Message
+
 logger = logging.getLogger("global_rewriter.input")
 
 user32 = ctypes.windll.user32
@@ -388,10 +390,10 @@ class ParsedHotkey:
 def parse_hotkey(hotkey_str: str) -> ParsedHotkey:
     """Parse a human-readable hotkey like 'Ctrl+Alt+E' into Win32 (modifiers, vk)."""
     if not hotkey_str or not isinstance(hotkey_str, str):
-        raise ValueError("快捷键不能为空")
+        raise ValueError(Message("shortcut_empty"))
     parts = [p.strip().lower() for p in hotkey_str.split("+") if p.strip()]
     if not parts:
-        raise ValueError(f"无效快捷键：{hotkey_str}")
+        raise ValueError(Message("shortcut_invalid", shortcut=hotkey_str))
 
     modifiers = 0
     key_tokens: list[str] = []
@@ -408,9 +410,9 @@ def parse_hotkey(hotkey_str: str) -> ParsedHotkey:
             key_tokens.append(token)
 
     if len(key_tokens) != 1:
-        raise ValueError(f"快捷键必须且只能包含一个主键：{hotkey_str}")
+        raise ValueError(Message("shortcut_main", shortcut=hotkey_str))
     if modifiers == 0:
-        raise ValueError(f"全局快捷键至少需要一个修饰键（Ctrl/Alt/Shift/Win）：{hotkey_str}")
+        raise ValueError(Message("shortcut_modifier", shortcut=hotkey_str))
 
     key = key_tokens[0]
     if len(key) == 1 and ("a" <= key <= "z" or "0" <= key <= "9"):
@@ -418,7 +420,7 @@ def parse_hotkey(hotkey_str: str) -> ParsedHotkey:
     elif key in _SPECIAL_VKS:
         vk = _SPECIAL_VKS[key]
     else:
-        raise ValueError(f"不支持的按键 '{key}'（来自 {hotkey_str}）")
+        raise ValueError(Message("shortcut_key", key=key, shortcut=hotkey_str))
 
     return ParsedHotkey(raw=hotkey_str.strip(), modifiers=modifiers, vk=vk)
 
@@ -796,13 +798,13 @@ class InputHookService:
             try:
                 parsed = parse_hotkey(combo_str)
             except ValueError as exc:
-                conflicts.append(f"快捷键配置无效 ({action}): {exc}")
+                conflicts.append(Message("shortcut_config", action=action, error=exc.args[0]))
                 continue
 
             combo_key = (parsed.modifiers, parsed.vk)
             if combo_key in seen_combos:
                 conflicts.append(
-                    f"快捷键 {parsed.raw} 在配置文件中重复分配（{seen_combos[combo_key]} 与 {action}）"
+                    Message("shortcut_duplicate", shortcut=parsed.raw, first=seen_combos[combo_key], second=action)
                 )
                 continue
             seen_combos[combo_key] = action
@@ -816,9 +818,9 @@ class InputHookService:
             else:
                 err_code = int(kernel32.GetLastError())
                 if err_code == 1409:
-                    conflicts.append(f"快捷键 {parsed.raw} 已被其他程序占用")
+                    conflicts.append(Message("shortcut_taken", shortcut=parsed.raw))
                 else:
-                    conflicts.append(f"快捷键 {parsed.raw} 注册失败（错误码 {err_code}）")
+                    conflicts.append(Message("shortcut_fail", shortcut=parsed.raw, code=err_code))
 
         with self._hotkey_lock:
             self._last_conflicts = conflicts

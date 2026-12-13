@@ -8,6 +8,7 @@ import os
 import keyring
 from keyring.errors import KeyringError, PasswordDeleteError
 
+from global_rewriter.i18n import tr
 from global_rewriter import APP_NAME
 from global_rewriter.logging_setup import register_secret
 
@@ -68,7 +69,7 @@ def set_api_key(api_key: str) -> None:
     """Store API key in Windows Credential Manager."""
     cleaned = api_key.strip()
     if not cleaned:
-        raise ValueError("API Key 不能为空")
+        raise ValueError(tr("key_blank"))
     register_secret(cleaned)
     _ensure_windows_backend()
     keyring.set_password(KEYRING_SERVICE, KEYRING_USERNAME, cleaned)
@@ -88,7 +89,7 @@ def delete_api_key() -> None:
 def mask_api_key(api_key: str | None) -> str:
     """Return a non-sensitive masked preview for UI display."""
     if not api_key:
-        return "未配置"
+        return tr("key_missing")
     s = api_key.strip()
     if len(s) <= 8:
         return "•" * len(s)

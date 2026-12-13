@@ -19,7 +19,7 @@ def _escape_tokens(tokens: list[str]) -> str:
 
 
 def render_inline_diff_html(original: str, revised: str) -> str:
-    """Render clean DeepL-Write-style inline diff HTML (red strikethrough + green additions)."""
+    """Render clean word-level inline diff HTML (red strikethrough + green additions)."""
     font_stack = "'Segoe UI', 'Microsoft YaHei UI', sans-serif"
     orig_tokens = tokenize_for_diff(original)
     rev_tokens = tokenize_for_diff(revised)

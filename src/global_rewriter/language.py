@@ -4,7 +4,29 @@ from __future__ import annotations
 
 import re
 
-AUTO_TARGET_OPTION = "自动 (中↔英)"
+from global_rewriter.i18n import STRINGS, tr
+
+AUTO_TARGET_OPTION = "auto"
+TARGET_IDS = ("auto", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es")
+# Normalize only built-in names, leaving user-defined translation targets intact.
+_ALIASES = {
+    "自动检测": "auto", "Auto": "auto", "自动": "auto", "中文": "zh-CN",
+    "繁體中文": "zh-TW", "日本語": "ja", "한국어": "ko", "Français": "fr",
+    "Deutsch": "de", "Español": "es",
+}
+for _table in STRINGS.values():
+    _ALIASES.update({_table[code]: code for code in TARGET_IDS})
+
+
+def target_id(value: str) -> str:
+    cleaned = (value or "").strip()
+    return _ALIASES.get(cleaned, cleaned or AUTO_TARGET_OPTION)
+
+
+def target_label(code: str) -> str:
+    return tr(code) if code in TARGET_IDS or code in ("zh", "detected") else code
+
+
 _SINGLE_EN_WORD_RE = re.compile(r"^[A-Za-z][A-Za-z'’\-]{0,34}$")
 
 
@@ -49,20 +71,12 @@ def resolve_translation_direction(
     text: str,
     target_option: str,
 ) -> tuple[str, str]:
-    """Return (source_label, target_language) for the Translate tab."""
+    """Return stable (source_id, target_id) for the Translate tab."""
     is_zh = is_chinese_or_mixed(text)
-    cleaned = (target_option or "").strip()
-
-    if not cleaned or cleaned == AUTO_TARGET_OPTION:
-        if is_zh:
-            return "中文", "English"
-        return "English", "简体中文"
+    target = target_id(target_option)
+    if target == AUTO_TARGET_OPTION:
+        return ("zh", "en") if is_zh else ("en", "zh-CN")
 
     cjk, latin = count_scripts(text)
-    if is_zh:
-        source_label = "中文"
-    elif latin > 0 and cjk == 0:
-        source_label = "English"
-    else:
-        source_label = "自动检测"
-    return source_label, cleaned
+    source = "zh" if is_zh else ("en" if latin and not cjk else "detected")
+    return source, target

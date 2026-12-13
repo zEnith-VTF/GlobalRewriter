@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from global_rewriter.i18n import LANGUAGES, STRINGS, resolve_language
+from global_rewriter.language import TARGET_IDS, target_id
 from global_rewriter import APP_NAME
 
 logger = logging.getLogger("global_rewriter.config")
@@ -91,6 +93,13 @@ DEFAULT_WORD_LOOKUP_PROMPT = (
     "    <concise Chinese translation of the example>"
 )
 
+DEFAULT_WORD_LOOKUP_EN_PROMPT = """You are a concise English dictionary. For the user's English word, write only in English, using plain text without Markdown stars or code fences. Give UK and US IPA, up to three common parts of speech with clear, short English definitions, and one natural English example. Use this format:
+<word>   UK /.../   US /.../
+
+<pos>. <short English definition>
+
+e.g. <one natural English sentence>"""
+
 DEFAULT_DOUBLE_CLICK_TRANSLATE_PROCESSES: tuple[str, ...] = (
     "chrome.exe",
     "msedge.exe",
@@ -101,17 +110,7 @@ DEFAULT_DOUBLE_CLICK_TRANSLATE_PROCESSES: tuple[str, ...] = (
     "arc.exe",
 )
 
-DEFAULT_TARGET_LANGUAGES: tuple[str, ...] = (
-    "自动 (中↔英)",
-    "English",
-    "简体中文",
-    "繁體中文",
-    "日本語",
-    "한국어",
-    "Français",
-    "Deutsch",
-    "Español",
-)
+DEFAULT_TARGET_LANGUAGES = TARGET_IDS
 
 DEFAULT_BLACKLIST_PROCESSES: tuple[str, ...] = (
     "eldenring.exe",
@@ -137,6 +136,7 @@ class ApiConfig:
     temperature: float = 0.3
     timeout_seconds: float = 20.0
     proxy: str = ""
+    online_pronunciation: bool = True
 
 
 @dataclass(frozen=True)
@@ -172,6 +172,12 @@ class TranslationConfig:
 
 
 @dataclass(frozen=True)
+class UiConfig:
+    ui_language: str = "auto"
+    dictionary_language: str = "auto"
+
+
+@dataclass(frozen=True)
 class PromptsConfig:
     idiomatic: str = DEFAULT_IDIOMATIC_PROMPT
     formal: str = DEFAULT_FORMAL_PROMPT
@@ -182,6 +188,7 @@ class PromptsConfig:
     grammar_zh: str = DEFAULT_GRAMMAR_ZH_PROMPT
     translate: str = DEFAULT_TRANSLATE_PROMPT
     word_lookup: str = DEFAULT_WORD_LOOKUP_PROMPT
+    word_lookup_en: str = DEFAULT_WORD_LOOKUP_EN_PROMPT
 
 
 @dataclass(frozen=True)
@@ -191,12 +198,13 @@ class AppConfig:
     hotkeys: HotkeyConfig = field(default_factory=HotkeyConfig)
     translation: TranslationConfig = field(default_factory=TranslationConfig)
     prompts: PromptsConfig = field(default_factory=PromptsConfig)
+    ui: UiConfig = field(default_factory=UiConfig)
 
 
 @dataclass
 class UiState:
     last_tab: str = "translate"  # "translate" | "write"
-    last_target_lang: str = "自动 (中↔英)"
+    last_target_lang: str = "auto"
     last_write_tone: str = "idiomatic"  # "idiomatic" | "formal" | "casual" | "grammar"
     active_mode: str = "idiomatic"  # "idiomatic" | "formal" | "polish"
     floating_enabled: bool | None = None
@@ -241,14 +249,17 @@ def _render_fallback_toml() -> str:
     nc = ", ".join(f'"{p}"' for p in DEFAULT_NO_CLIPBOARD_PROCESSES)
     langs = ", ".join(f'"{x}"' for x in DEFAULT_TARGET_LANGUAGES)
     return (
-        "# GlobalRewriter 配置文件\n"
-        "# 请勿在此文件中填写明文 api_key，请使用环境变量 REWRITER_API_KEY 或托盘菜单保存到凭据管理器。\n\n"
+        "# GlobalRewriter settings. Never store API keys here.\n\n"
+        "[ui]\n"
+        'ui_language = "auto"\n'
+        'dictionary_language = "auto"\n\n'
         "[api]\n"
         'base_url = "https://api.openai.com/v1"\n'
         'model = "gpt-4o-mini"\n'
         "temperature = 0.3\n"
         "timeout_seconds = 20\n"
-        'proxy = ""\n\n'
+        'proxy = ""\n'
+        f"online_pronunciation = {str(ApiConfig.online_pronunciation).lower()}\n\n"
         "[floating_icon]\n"
         "enabled = true\n"
         "alt_only = false\n"
@@ -273,6 +284,8 @@ def _render_fallback_toml() -> str:
         f'grammar_en = """{DEFAULT_GRAMMAR_EN_PROMPT}"""\n'
         f'grammar_zh = """{DEFAULT_GRAMMAR_ZH_PROMPT}"""\n'
         f'translate = """{DEFAULT_TRANSLATE_PROMPT}"""\n'
+        f'word_lookup = """{DEFAULT_WORD_LOOKUP_PROMPT}"""\n'
+        f'word_lookup_en = """{DEFAULT_WORD_LOOKUP_EN_PROMPT}"""\n'
     )
 
 
@@ -331,6 +344,10 @@ def _as_lower_set(val: Any, default: tuple[str, ...]) -> frozenset[str]:
     return frozenset(default)
 
 
+def _language_option(value: Any) -> str:
+    return value if value in LANGUAGES else "auto"
+
+
 def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
     """Load config.toml, creating defaults if missing. Returns (AppConfig, warnings)."""
     target = ensure_config_file(config_path)
@@ -339,16 +356,18 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         raw_bytes = target.read_bytes()
         data = tomllib.loads(raw_bytes.decode("utf-8-sig"))
     except Exception as exc:
-        warnings.append(f"配置文件解析失败，已使用默认配置：{exc}")
-        logger.error("Failed to parse config.toml: %s", exc)
+        warnings.append(STRINGS[resolve_language()]["config_error"])
+        logger.error("Failed to parse config.toml: %s", type(exc).__name__)
         return AppConfig(), warnings
 
+    ui_raw = data.get("ui") if isinstance(data.get("ui"), dict) else {}
+    ui_cfg = UiConfig(
+        ui_language=_language_option(ui_raw.get("ui_language")),
+        dictionary_language=_language_option(ui_raw.get("dictionary_language")),
+    )
     api_raw = data.get("api") if isinstance(data.get("api"), dict) else {}
     if isinstance(api_raw, dict) and str(api_raw.get("api_key", "")).strip():
-        warnings.append(
-            "检测到 config.toml 中存在明文 api_key，出于安全原因已忽略；"
-            "请改用环境变量 REWRITER_API_KEY 或托盘菜单「设置 API Key」。"
-        )
+        warnings.append(STRINGS[resolve_language(ui_cfg.ui_language)]["plaintext"])
         logger.warning("Plaintext api_key entry in config.toml was ignored")
 
     api_cfg = ApiConfig(
@@ -357,6 +376,9 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         temperature=_as_float(api_raw.get("temperature"), 0.3, 0.0, 2.0),
         timeout_seconds=_as_float(api_raw.get("timeout_seconds"), 20.0, 3.0, 120.0),
         proxy=_as_optional_str(api_raw.get("proxy"), ""),
+        online_pronunciation=_as_bool(
+            api_raw.get("online_pronunciation"), ApiConfig.online_pronunciation
+        ),
     )
 
     fi_raw = (
@@ -396,7 +418,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
     )
     langs_raw = tr_raw.get("target_languages")
     if isinstance(langs_raw, list):
-        langs = tuple(str(x).strip() for x in langs_raw if str(x).strip())
+        langs = tuple(dict.fromkeys(target_id(x) for x in langs_raw if isinstance(x, str) and x.strip()))
         if not langs:
             langs = DEFAULT_TARGET_LANGUAGES
     else:
@@ -414,6 +436,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         grammar_zh=_as_str(pr_raw.get("grammar_zh"), DEFAULT_GRAMMAR_ZH_PROMPT),
         translate=_as_str(pr_raw.get("translate"), DEFAULT_TRANSLATE_PROMPT),
         word_lookup=_as_str(pr_raw.get("word_lookup"), DEFAULT_WORD_LOOKUP_PROMPT),
+        word_lookup_en=_as_str(pr_raw.get("word_lookup_en"), DEFAULT_WORD_LOOKUP_EN_PROMPT),
     )
 
     return (
@@ -423,6 +446,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
             hotkeys=hk_cfg,
             translation=tr_cfg,
             prompts=pr_cfg,
+            ui=ui_cfg,
         ),
         warnings,
     )
@@ -438,66 +462,81 @@ def update_api_settings_in_config(
     model: str,
     proxy: str,
     config_path: Path | None = None,
+    *,
+    online_pronunciation: bool | None = None,
+    ui_language: str | None = None,
+    dictionary_language: str | None = None,
 ) -> Path:
-    """Update [api] base_url/model/proxy in config.toml while preserving all comments & formatting."""
-    target = ensure_config_file(config_path)
-    raw = target.read_text(encoding="utf-8-sig")
-    lines = raw.splitlines(keepends=True)
-
+    """Save the dialog in a single atomic replacement, including optional UI settings."""
     updates = {
         "base_url": _toml_quote(base_url.strip().rstrip("/")),
         "model": _toml_quote(model.strip()),
         "proxy": _toml_quote(proxy.strip()),
     }
-    written: set[str] = set()
-    in_api = False
-    api_insert_idx: int | None = None
-    out: list[str] = []
+    if online_pronunciation is not None:
+        updates["online_pronunciation"] = "true" if online_pronunciation else "false"
+    sections = {"api": updates}
+    if ui_language is not None or dictionary_language is not None:
+        sections["ui"] = _ui_updates(ui_language, dictionary_language)
+    return _update_sections(config_path, sections)
 
+
+def _ui_updates(ui_language: str | None, dictionary_language: str | None) -> dict[str, str]:
+    options = {"ui_language": ui_language, "dictionary_language": dictionary_language}
+    return {key: _toml_quote(_language_option(val)) for key, val in options.items() if val is not None}
+
+
+def update_ui_settings_in_config(
+    ui_language: str,
+    dictionary_language: str | None = None,
+    config_path: Path | None = None,
+) -> Path:
+    """The tray changes just the UI preference, leaving all other options untouched."""
+    return _update_sections(config_path, {"ui": _ui_updates(ui_language, dictionary_language)})
+
+
+def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str]]) -> Path:
+    target = ensure_config_file(config_path)
+    raw = target.read_bytes()
+    text = raw.decode("utf-8-sig")
+    newline = "\r\n" if "\r\n" in text else "\n"
     section_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
-    key_re = re.compile(r"^(\s*)(base_url|model|proxy)(\s*=\s*)(.*)$")
-
-    for line in lines:
-        sec_m = section_re.match(line)
-        if sec_m:
-            if in_api:
-                # Before leaving [api], insert any missing keys
-                for k, v in updates.items():
-                    if k not in written:
-                        out.append(f"{k} = {v}\n")
-                        written.add(k)
-            in_api = sec_m.group(1).strip() == "api"
+    key_re = re.compile(r"^(\s*)(\w+)(\s*=\s*)(.*)$")
+    # Keep inline comments, including when a quoted URL contains a literal '#'.
+    scalar = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|true|false)(\s*(?:#.*)?)""")
+    out: list[str] = []
+    pending: dict[str, str] = {}
+    remaining = sections.copy()
+    multiline = None
+    for line in text.splitlines():
+        # A custom prompt can itself contain TOML-looking lines.
+        if multiline:
             out.append(line)
-            if in_api:
-                api_insert_idx = len(out)
+            if multiline in line:
+                multiline = None
             continue
-
-        if in_api:
-            km = key_re.match(line)
-            if km:
-                indent, key_name, eq_part, _ = km.groups()
-                newline = "\r\n" if line.endswith("\r\n") else "\n"
-                out.append(f"{indent}{key_name}{eq_part}{updates[key_name]}{newline}")
-                written.add(key_name)
-                continue
+        if match := re.match(r"""^\s*\w+\s*=\s*("{3}|'{3})""", line):
+            if match[1] not in line[match.end():]:
+                multiline = match[1]
+        if section := section_re.match(line):
+            out.extend(f"{k} = {v}" for k, v in pending.items())
+            pending = remaining.pop(section[1].strip(), {}).copy()
+        elif (key := key_re.match(line)) and key[2] in pending:
+            indent, name, eq, old_value = key.groups()
+            parsed = scalar.fullmatch(old_value.rstrip("\r\n"))
+            suffix = parsed[1] if parsed else ""
+            line = f"{indent}{name}{eq}{pending.pop(name)}{suffix}"
         out.append(line)
-
-    if in_api:
-        for k, v in updates.items():
-            if k not in written:
-                out.append(f"{k} = {v}\n")
-                written.add(k)
-    elif api_insert_idx is None:
-        if out and not out[-1].endswith("\n"):
-            out.append("\n")
-        out.append("\n[api]\n")
-        for k, v in updates.items():
-            out.append(f"{k} = {v}\n")
-
+    out.extend(f"{k} = {v}" for k, v in pending.items())
+    for section_name, settings in remaining.items():
+        out.extend(["", f"[{section_name}]"])
+        out.extend(f"{k} = {v}" for k, v in settings.items())
+    updated = newline.join(out) + newline
+    tomllib.loads(updated)  # Never replace a valid user file with invalid TOML.
     tmp = target.with_suffix(".toml.tmp")
-    tmp.write_text("".join(out), encoding="utf-8")
+    tmp.write_bytes(updated.encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"))
     tmp.replace(target)
-    logger.info("Updated [api] settings in %s", target)
+    logger.info("Updated configuration sections: %s", ", ".join(sections))
     return target
 
 
@@ -514,7 +553,7 @@ def load_state(state_path: Path | None = None) -> UiState:
         if raw.get("last_tab") in {"translate", "write"}:
             state.last_tab = raw["last_tab"]
         if isinstance(raw.get("last_target_lang"), str) and raw["last_target_lang"].strip():
-            state.last_target_lang = raw["last_target_lang"].strip()
+            state.last_target_lang = target_id(raw["last_target_lang"]).strip()
         if raw.get("last_write_tone") in {"idiomatic", "formal", "casual", "grammar"}:
             state.last_write_tone = raw["last_write_tone"]
         if raw.get("active_mode") in {"idiomatic", "formal", "polish"}:

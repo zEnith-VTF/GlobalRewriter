@@ -324,3 +324,83 @@ def test_connection_ping_success_and_failure() -> None:
     )
     assert ok2 is False
     assert "401" in msg2
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
+@pytest.mark.parametrize("key", [None, "", "   ", "fixture"])
+def test_loopback_authentication_across_request_types(host, key):
+    url = f"http://{host}:11434/v1"
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "local"}]})
+        if json.loads(request.content)["stream"]:
+            return httpx.Response(
+                200, headers={"content-type": "text/event-stream"},
+                text='data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n',
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "OK"}}]})
+
+    transport = httpx.MockTransport(handler)
+    client = LLMClient(ApiConfig(base_url=url), transport=transport)
+    try:
+        assert client.complete_once("system", "input", key) == "OK"
+        assert client.stream_completion("system", "input", key, lambda _: None) == "OK"
+        assert LLMClient.list_models(url, key, transport=transport) == ["local"]
+        assert LLMClient.test_connection(url, "local", key, transport=transport)[0]
+    finally:
+        client.close()
+    assert len(requests) == 4
+    for request in requests:
+        if key and key.strip():
+            assert request.headers["Authorization"] == "Bearer fixture"
+        else:
+            assert "Authorization" not in request.headers
+
+
+@pytest.mark.parametrize("url", [
+    "https://api.openai.com/v1", "http://192.168.1.10:11434/v1",
+    "http://localhost.example.org/v1", "http://localhost@api.example.org/v1",
+])
+@pytest.mark.parametrize("key", [None, "", "  "])
+def test_remote_missing_key_never_sends_requests(url, key):
+    def blocked(_):
+        pytest.fail("Remote request attempted before checking the key")
+
+    transport = httpx.MockTransport(blocked)
+    client = LLMClient(ApiConfig(base_url=url), transport=transport)
+    try:
+        for call in (
+            lambda: client.complete_once("system", "text", key),
+            lambda: client.stream_completion("system", "text", key, lambda _: None),
+            lambda: client.list_models(url, key, transport=transport),
+        ):
+            with pytest.raises(LLMError) as error:
+                call()
+            assert error.value.code == "missing_key"
+        ok, message = client.test_connection(url, "test", key, transport=transport)
+        assert not ok and message.key == "missing_key"
+    finally:
+        client.close()
+
+
+def test_local_request_does_not_follow_redirect_or_reuse_other_endpoint_key():
+    urls = []
+
+    def handler(request):
+        urls.append(request.url.host)
+        return httpx.Response(307, headers={"Location": "https://example.org/v1"})
+
+    client = LLMClient(ApiConfig(base_url="http://localhost:11434/v1"), httpx.MockTransport(handler))
+    try:
+        with pytest.raises(LLMError) as error:
+            client.complete_once("system", "text", None)
+        assert error.value.code == "api_error"
+        with pytest.raises(LLMError) as error:
+            client.complete_once("system", "text", "fixture", expected_base_url="https://example.org")
+        assert error.value.code == "cancelled"
+        assert urls == ["localhost"]
+    finally:
+        client.close()

@@ -9,6 +9,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from global_rewriter.i18n import tr
 from global_rewriter.config import get_app_data_dir
 
 logger = logging.getLogger("global_rewriter.dict_store")
@@ -63,22 +64,26 @@ class DictionaryStore:
 
     # --- Dictionary Lookup Cache ---
 
-    def get_cached(self, word: str) -> str | None:
+    def get_cached(self, word: str, language: str = "zh-CN") -> str | None:
         key = normalize_word_key(word)
         if not key:
             return None
-        entry = self._cache.get(key)
+        entry = self._cache.get(f"{language}:{key}")
+        if entry is None and language == "zh-CN":
+            entry = self._cache.get(key)  # Legacy English-to-Chinese entries.
         if isinstance(entry, dict) and isinstance(entry.get("text"), str) and entry["text"].strip():
             entry["ts"] = int(time.time())
             return entry["text"]
         return None
 
-    def put_cached(self, word: str, definition_text: str) -> None:
+    def put_cached(self, word: str, definition_text: str, language: str = "zh-CN") -> None:
         key = normalize_word_key(word)
         cleaned = definition_text.strip()
         if not key or not cleaned:
             return
-        self._cache[key] = {"text": cleaned, "ts": int(time.time())}
+        if language == "zh-CN":
+            self._cache.pop(key, None)  # Upgraded by this explicit refresh.
+        self._cache[f"{language}:{key}"] = {"text": cleaned, "ts": int(time.time())}
         if len(self._cache) > MAX_CACHE_ENTRIES:
             # Evict oldest entries beyond cap
             ordered = sorted(
@@ -152,9 +157,10 @@ class DictionaryStore:
             dest_path.write_text("\n".join(lines), encoding="utf-8")
         else:
             # Clean Markdown format
-            parts = ["# GlobalRewriter 生词本\n"]
+            parts = [f"# GlobalRewriter {tr('vocab')}\n"]
             for e in entries:
-                parts.append(f"## {e.word}\n*收藏时间：{e.added_at}*\n\n{e.definition}\n")
+                saved = tr("added", date=e.added_at)
+                parts.append(f"## {e.word}\n*{saved}*\n\n{e.definition}\n")
             dest_path.write_text("\n".join(parts), encoding="utf-8")
 
         return len(entries)

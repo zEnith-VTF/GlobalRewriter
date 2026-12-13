@@ -12,10 +12,22 @@ from collections.abc import Callable
 
 import httpx
 
+from global_rewriter.i18n import Message
 from global_rewriter.config import ApiConfig
 from global_rewriter.logging_setup import register_secret, sanitize_text
 
 logger = logging.getLogger("global_rewriter.llm")
+
+
+def is_loopback_url(base_url: str) -> bool:
+    """Classify the HTTP client's actual host without DNS lookups."""
+    try:
+        url = httpx.URL(base_url.strip())
+        if url.scheme not in ("http", "https") or url.userinfo:
+            return False
+        return url.host.lower() == "localhost" or ipaddress.ip_address(url.host).is_loopback
+    except (ValueError, httpx.InvalidURL):
+        return False
 
 
 def _is_ip_literal(host: str) -> tuple[bool, bool]:
@@ -155,6 +167,8 @@ class LLMClient:
     ) -> tuple:
         if has_custom_transport:
             return ("transport",)
+        if is_loopback_url(cfg.base_url):
+            return ("local",)
         if cfg.proxy:
             return ("explicit", cfg.proxy)
         try:
@@ -213,18 +227,15 @@ class LLMClient:
             read=cfg.timeout_seconds,
             write=10.0,
         )
-        kwargs: dict = {
-            "timeout": timeout,
-            "follow_redirects": True,
-        }
+        local = is_loopback_url(cfg.base_url)
+        # A local request must not forward selections via a proxy or a redirect.
+        kwargs: dict = {"timeout": timeout, "follow_redirects": not local, "trust_env": False}
         if transport is not None:
             kwargs["transport"] = transport
-        elif cfg.proxy:
+        elif not local and cfg.proxy:
             kwargs["proxy"] = cfg.proxy
-            kwargs["trust_env"] = False
-        else:
+        elif not local:
             mounts = build_system_proxy_mounts()
-            kwargs["trust_env"] = False
             if mounts:
                 kwargs["mounts"] = mounts
         return httpx.Client(**kwargs)
@@ -276,17 +287,13 @@ class LLMClient:
     ) -> list[str]:
         """Fetch available model IDs from OpenAI-compatible GET /models endpoint."""
         url = cls._models_endpoint(base_url)
-        headers: dict[str, str] = {"Accept": "application/json"}
-        if api_key and api_key.strip():
-            key = api_key.strip()
-            register_secret(key)
-            headers["Authorization"] = f"Bearer {key}"
+        headers = cls._build_headers(base_url, api_key, models=True)
 
         cfg = ApiConfig(base_url=base_url, proxy=proxy, timeout_seconds=timeout_seconds)
         client = cls._build_client(cfg, transport=transport)
         try:
             resp = client.get(url, headers=headers, timeout=timeout_seconds)
-            if resp.status_code >= 400:
+            if resp.status_code >= 300:
                 raise cls._map_http_status(resp.status_code)
             payload = resp.json()
             items = payload.get("data") if isinstance(payload, dict) else None
@@ -320,7 +327,7 @@ class LLMClient:
     ) -> tuple[bool, str]:
         """Run a minimal Chat Completions ping to verify URL, proxy, key, and model.
 
-        Returns (ok, friendly_chinese_status_message).
+        Returns (ok, localized_status_message).
         """
         cfg = ApiConfig(
             base_url=base_url.strip().rstrip("/"),
@@ -339,57 +346,77 @@ class LLMClient:
                 mode_tag="settings:test",
             )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            return True, f"连接成功！模型 {cfg.model} 可用，耗时 {elapsed_ms} ms。"
+            return True, Message("tested", model=cfg.model, ms=elapsed_ms)
         except LLMError as exc:
             return False, exc.user_message
         finally:
             temp_client.close()
 
     @staticmethod
-    def _build_headers(api_key: str) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-            "Accept": "text/event-stream, application/json",
-        }
+    def _build_headers(
+        base_url: str, api_key: str | None, *, models: bool = False
+    ) -> dict[str, str]:
+        headers = {"Accept": "application/json"}
+        if not models:
+            headers.update({"Content-Type": "application/json", "Accept": "text/event-stream, application/json"})
+        key = (api_key or "").strip()
+        if key:
+            register_secret(key)
+            headers["Authorization"] = f"Bearer {key}"
+        elif not is_loopback_url(base_url):
+            raise LLMError("missing_key", Message("missing_key"))
+        return headers
+
+    def _request_context(
+        self, api_key: str | None, expected_base_url: str | None
+    ) -> tuple[ApiConfig, httpx.Client, dict[str, str]]:
+        with self._lock:
+            # A settings change between credential lookup and a retry must not
+            # send the previous provider's key to a different endpoint.
+            base_url = self._config.base_url
+            if expected_base_url is not None and base_url != expected_base_url:
+                raise LLMError("cancelled", Message("cancelled"))
+            headers = self._build_headers(base_url, api_key)
+            cfg, client = self._acquire_client()
+            return cfg, client, headers
 
     @staticmethod
     def _map_http_status(status_code: int) -> LLMError:
         if status_code in (401, 403):
             return LLMError(
                 "auth",
-                f"API 认证失败 ({status_code})，请检查 API Key 或权限。",
+                Message("auth", status=status_code),
             )
         if status_code == 404:
             return LLMError(
                 "not_found",
-                "API 地址或模型不存在 (404)，请检查 config.toml 中的 base_url 和 model。",
+                Message("not_found"),
             )
         if status_code == 429:
             return LLMError(
                 "rate_limit",
-                "API 请求过于频繁或额度不足 (429)，请稍后再试。",
+                Message("rate_limit"),
             )
         if 500 <= status_code < 600:
             return LLMError(
                 "server_error",
-                f"模型服务端错误 ({status_code})，请稍后重试。",
+                Message("server_error", status=status_code),
             )
-        return LLMError("api_error", f"API 请求失败 (HTTP {status_code})。")
+        return LLMError("api_error", Message("api_error", status=status_code))
 
     @staticmethod
     def _map_exception(exc: Exception) -> LLMError:
         if isinstance(exc, LLMError):
             return exc
         if isinstance(exc, httpx.TimeoutException):
-            return LLMError("timeout", "请求超时，请检查网络或代理设置。")
+            return LLMError("timeout", Message("timeout"))
         if isinstance(exc, httpx.ProxyError):
-            return LLMError("proxy", "代理连接失败，请检查 config.toml 中的 proxy 配置。")
+            return LLMError("proxy", Message("proxy_error"))
         if isinstance(exc, httpx.ConnectError):
-            return LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+            return LLMError("network", Message("network"))
         if isinstance(exc, httpx.HTTPError):
-            return LLMError("network", "网络请求异常，请检查网络连接。")
-        return LLMError("unknown", f"请求异常：{sanitize_text(type(exc).__name__)}")
+            return LLMError("network", Message("network_error"))
+        return LLMError("unknown", Message("unknown", kind=sanitize_text(type(exc).__name__)))
 
     @staticmethod
     def _clean_output(text: str) -> str:
@@ -402,19 +429,13 @@ class LLMClient:
         user_text: str,
         api_key: str | None,
         mode_tag: str = "hotkey",
+        *,
+        expected_base_url: str | None = None,
     ) -> str:
         """Non-streaming completion for hotkey direct replacement (respects timeout_seconds)."""
-        if not api_key or not api_key.strip():
-            raise LLMError(
-                "missing_key",
-                "尚未配置 API Key，请右键托盘图标选择「设置 API Key」或配置环境变量 REWRITER_API_KEY。",
-            )
-        key = api_key.strip()
-        register_secret(key)
-
         t0 = time.perf_counter()
         for attempt in range(2):
-            cfg, client = self._acquire_client()
+            cfg, client, headers = self._request_context(api_key, expected_base_url)
             payload = {
                 "model": cfg.model,
                 "temperature": cfg.temperature,
@@ -427,11 +448,11 @@ class LLMClient:
             try:
                 resp = client.post(
                     self._endpoint(cfg),
-                    headers=self._build_headers(key),
+                    headers=headers,
                     json=payload,
                     timeout=cfg.timeout_seconds,
                 )
-                if resp.status_code >= 400:
+                if resp.status_code >= 300:
                     err = self._map_http_status(resp.status_code)
                     elapsed_ms = int((time.perf_counter() - t0) * 1000)
                     logger.warning(
@@ -446,12 +467,12 @@ class LLMClient:
                 data = resp.json()
                 choices = data.get("choices") or []
                 if not choices:
-                    raise LLMError("empty_response", "模型未返回有效内容。")
+                    raise LLMError("empty_response", Message("empty_response"))
                 msg = choices[0].get("message") or {}
                 content = msg.get("content") or ""
                 cleaned = self._clean_output(content)
                 if not cleaned:
-                    raise LLMError("empty_response", "模型返回内容为空。")
+                    raise LLMError("empty_response", Message("empty_response"))
 
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 logger.info(
@@ -483,7 +504,7 @@ class LLMClient:
                         elapsed_ms,
                     )
                 raise err from None
-        raise LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+        raise LLMError("network", Message("network"))
 
     def stream_completion(
         self,
@@ -493,19 +514,13 @@ class LLMClient:
         on_chunk: Callable[[str], None],
         cancel_event: threading.Event | None = None,
         mode_tag: str = "popup",
+        *,
+        expected_base_url: str | None = None,
     ) -> str:
         """Stream SSE chunks from Chat Completions API. Supports immediate cancellation."""
-        if not api_key or not api_key.strip():
-            raise LLMError(
-                "missing_key",
-                "尚未配置 API Key，请点击下方按钮或托盘菜单「设置 API Key」。",
-            )
-        key = api_key.strip()
-        register_secret(key)
-
         t0 = time.perf_counter()
         for attempt in range(2):
-            cfg, client = self._acquire_client()
+            cfg, client, headers = self._request_context(api_key, expected_base_url)
             payload = {
                 "model": cfg.model,
                 "temperature": cfg.temperature,
@@ -520,10 +535,10 @@ class LLMClient:
                 with client.stream(
                     "POST",
                     self._endpoint(cfg),
-                    headers=self._build_headers(key),
+                    headers=headers,
                     json=payload,
                 ) as resp:
-                    if resp.status_code >= 400:
+                    if resp.status_code >= 300:
                         err = self._map_http_status(resp.status_code)
                         elapsed_ms = int((time.perf_counter() - t0) * 1000)
                         logger.warning(
@@ -548,7 +563,7 @@ class LLMClient:
                     else:
                         for raw_line in resp.iter_lines():
                             if cancel_event is not None and cancel_event.is_set():
-                                raise LLMError("cancelled", "已取消生成。")
+                                raise LLMError("cancelled", Message("cancelled"))
                             line = raw_line.strip()
                             if not line or line.startswith(":"):
                                 continue
@@ -571,11 +586,11 @@ class LLMClient:
                                 on_chunk(piece)
 
                 if cancel_event is not None and cancel_event.is_set():
-                    raise LLMError("cancelled", "已取消生成。")
+                    raise LLMError("cancelled", Message("cancelled"))
 
                 full_text = self._clean_output("".join(chunks))
                 if not full_text:
-                    raise LLMError("empty_response", "模型返回内容为空。")
+                    raise LLMError("empty_response", Message("empty_response"))
 
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 logger.info(
@@ -607,4 +622,4 @@ class LLMClient:
                         elapsed_ms,
                     )
                 raise err from None
-        raise LLMError("network", "网络连接失败，无法连接到 API 服务器。")
+        raise LLMError("network", Message("network"))
