@@ -9,12 +9,14 @@ import re
 import shutil
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from global_rewriter.i18n import LANGUAGES, STRINGS, resolve_language, tr
 from global_rewriter.language import TARGET_IDS, target_id
+from global_rewriter.logging_setup import register_secret
 from global_rewriter.migrations import (
     CURRENT_CONFIG_SCHEMA_VERSION,
     UnsupportedSchema,
@@ -213,6 +215,9 @@ class AppConfig:
     prompts: PromptsConfig = field(default_factory=PromptsConfig)
     ui: UiConfig = field(default_factory=UiConfig)
     schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
+    has_plaintext_api_key: bool = False
+    plaintext_nonempty: bool = False
+    loaded_from_disk: bool = field(default=True, compare=False)
 
 
 @dataclass
@@ -227,6 +232,7 @@ class UiState:
     popup_width: int = 420
     popup_height: int = 300
     schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
+    legacy_key_slot: str = ""  # First configured remote slot or "done". Never the credential.
 
 
 def get_app_data_dir() -> Path:
@@ -374,7 +380,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
     except Exception as exc:
         warnings.append(STRINGS[resolve_language()]["config_error"])
         logger.error("Failed to parse config.toml: %s", type(exc).__name__)
-        return AppConfig(), warnings
+        return AppConfig(loaded_from_disk=False), warnings
 
     ui_raw = data.get("ui") if isinstance(data.get("ui"), dict) else {}
     ui_cfg = UiConfig(
@@ -382,6 +388,9 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         dictionary_language=_language_option(ui_raw.get("dictionary_language")),
     )
     api_raw = data.get("api") if isinstance(data.get("api"), dict) else {}
+    plaintext = _as_optional_str(api_raw.get("api_key"), "")
+    if plaintext:
+        register_secret(plaintext)
     messages = STRINGS[resolve_language(ui_cfg.ui_language)]
     try:
         migrate_config(target, raw_bytes, data)
@@ -394,9 +403,9 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         version = 1
         warnings.append(messages["migration_error"].format(file="config.toml"))
         logger.warning("%s", warnings[-1])
-    if isinstance(api_raw, dict) and str(api_raw.get("api_key", "")).strip():
-        warnings.append(STRINGS[resolve_language(ui_cfg.ui_language)]["plaintext"])
-        logger.warning("Plaintext api_key entry in config.toml was ignored")
+    if "api_key" in api_raw:
+        warnings.append(messages["plaintext"])
+        logger.warning("Ignored a plaintext credential field in config.toml")
 
     api_cfg = ApiConfig(
         base_url=_as_str(api_raw.get("base_url"), ApiConfig.base_url).rstrip("/"),
@@ -476,9 +485,86 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
             prompts=pr_cfg,
             ui=ui_cfg,
             schema_version=version,
+            has_plaintext_api_key="api_key" in api_raw,
+            plaintext_nonempty=bool(plaintext),
         ),
         warnings,
     )
+
+
+_PLAINTEXT_FIELD = re.compile(
+    r"""(?m)^[ \t]*(?:(?:api|"api"|'api')[ \t]*\.[ \t]*)?(?:api_key|"api_key"|'api_key')[ \t]*=[ \t]*"""
+)
+
+
+def _without_api_key(text: str, data: dict) -> str:
+    """Accept a removal only if TOML says precisely the intended field disappeared."""
+    api = data["api"].copy()
+    original = api.pop("api_key")
+    expected = {**data, "api": api}
+    for match in _PLAINTEXT_FIELD.finditer(text):
+        # Find the entire value, including triple-quoted strings and embedded hashes.
+        for end in re.finditer(r"(?m)(?:\r?\n|\Z)", text[match.end():]):
+            pos = match.end() + end.start()
+            value = text[match.end():pos]
+            try:
+                if tomllib.loads("value = " + value).get("value") != original:
+                    break
+            except tomllib.TOMLDecodeError:
+                if not value.startswith(('"""', "'" * 3, "[", "{")):
+                    break
+                continue
+            comment = ""
+            for marker in re.finditer("#", value):
+                try:
+                    if tomllib.loads("value = " + value[:marker.start()]).get("value") == original:
+                        comment = value[marker.start():]
+                        break
+                except tomllib.TOMLDecodeError:
+                    continue
+            tail = pos if comment else match.end() + end.end()
+            candidate = text[:match.start()] + comment + text[tail:]
+            try:
+                parsed = tomllib.loads(candidate)
+            except tomllib.TOMLDecodeError:
+                break
+            if not api:
+                parsed.setdefault("api", {})
+            if parsed == expected:
+                return candidate
+            break
+    raise ValueError("Cannot safely remove this credential field")
+
+
+def scrub_plaintext_api_key_in_config(
+    config_path: Path,
+    *,
+    expected: bytes | None = None,
+    expected_url: str | None = None,
+    move: Callable[[str], None] | None = None,
+) -> bool:
+    """Remove only a confirmed [api] key, verifying a requested transfer before removal."""
+    raw = config_path.read_bytes()
+    if expected is not None and raw != expected:
+        raise OSError("Configuration changed since confirmation")
+    data = tomllib.loads(raw.decode("utf-8-sig"))
+    schema_version(data)
+    api = data.get("api")
+    if not isinstance(api, dict) or "api_key" not in api:
+        return False
+    if expected_url is not None and _as_str(api.get("base_url"), ApiConfig.base_url).rstrip("/") != expected_url:
+        raise ValueError("Provider changed since configuration was loaded")
+    raw = migrate_config(config_path, raw, data)
+    text = raw.decode("utf-8-sig")
+    updated = _without_api_key(text, tomllib.loads(text))
+    if move is not None:
+        cleaned = _as_optional_str(api["api_key"], "")
+        if not cleaned:
+            raise ValueError("Empty plaintext credential")
+        register_secret(cleaned)
+        move(cleaned)
+    atomic_write(config_path, encode_toml(updated, raw), expected=raw)
+    return True
 
 
 def _toml_quote(value: str) -> str:
@@ -581,6 +667,11 @@ def load_state(state_path: Path | None = None, *, warnings: list[str] | None = N
     try:
         raw = load_state_data(target)
         state = UiState()
+        binding = raw.get("legacy_key_slot")
+        if isinstance(binding, str) and re.fullmatch(
+            r"done|provider:(?:deepseek|openai|gemini|openrouter|custom:[0-9a-f]{12})", binding
+        ):
+            state.legacy_key_slot = binding
         if raw.get("last_tab") in {"translate", "write"}:
             state.last_tab = raw["last_tab"]
         if isinstance(raw.get("last_target_lang"), str) and raw["last_target_lang"].strip():
@@ -610,7 +701,7 @@ def load_state(state_path: Path | None = None, *, warnings: list[str] | None = N
     return UiState()
 
 
-def save_state(state: UiState, state_path: Path | None = None) -> None:
+def save_state(state: UiState, state_path: Path | None = None) -> bool:
     """Atomically save UI/tray state to state.json."""
     target = state_path or get_state_path()
     try:
@@ -624,7 +715,9 @@ def save_state(state: UiState, state_path: Path | None = None) -> None:
         data["schema_version"] = CURRENT_CONFIG_SCHEMA_VERSION
         data["last_target_lang"] = target_id(state.last_target_lang)
         atomic_write(target, state_bytes(data), expected=raw, create_only=raw is None)
+        return True
     except UnsupportedSchema as exc:
         logger.warning("%s", tr(exc.args[0], file="state.json"))
     except (OSError, TypeError, ValueError) as exc:
         logger.warning("Failed to save state.json: %s", type(exc).__name__)
+    return False

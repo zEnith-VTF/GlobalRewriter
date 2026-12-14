@@ -20,8 +20,9 @@ Never post real keys, Authorization headers, private prompts, selected text, mod
 
 ## Data and trust boundaries
 
-- Remote endpoints use Windows Credential Manager or `REWRITER_API_KEY`. The environment value wins. Loopback endpoints ignore both sources. A local key entered in Settings is held in memory only for that endpoint and session.
-- A plaintext `api_key` in TOML is ignored with a warning, but the original file still contains what you typed. Keep secrets out of prompts, proxy URLs and configuration.
+- Remote credentials are scoped to official HTTPS presets or custom origins. Paths on the same origin share a key. The global `REWRITER_API_KEY` overrides saved credentials for **every remote provider**. Loopback endpoints ignore both sources. A local key entered in Settings is held in memory only for that endpoint and session.
+- The previous shared key can migrate only to the originally selected remote slot. A failed migration stays bound to that slot in `state.json`. Selecting a provider in Settings never transfers the shared key.
+- A plaintext `api_key` in TOML is ignored. Removal requires confirmation, and a transfer requires an empty slot and a verified write. The original v1 backup `config.toml.v1.bak` may still contain the key. Check backups and rotate exposed credentials. Keep secrets out of prompts, proxy URLs and configuration.
 - Translation and rewriting send the selection and instructions to your configured endpoint. Check the destination before testing or switching providers. The non-loopback HTTP warning is advisory. Use HTTPS for remote services.
 - Online dictionary audio is enabled by default. A playback request on a cache miss sends the word to Youdao. Disable online pronunciation to use Windows SAPI only.
 - Dictionary entries, starred words, configuration and exports may contain personal information. Treat them as private. Logging uses redaction, but review even short excerpts for paths, endpoints and identifying information before sharing them.

@@ -39,7 +39,7 @@ These [previews use real Qt widgets](scripts/render_previews.py) with fictional 
 
 Allow about two minutes for setup once you have a key or a downloaded local model. For a released build, download `GlobalRewriter.exe` and `SHA256SUMS.txt` from the [same release](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest), [verify the file](#verify), then launch it. No Python installation is needed for the EXE. Right-click the tray icon and choose **Settings and models…**.
 
-**Check the provider before testing.** Remote presets share one credential. `REWRITER_API_KEY` overrides Windows Credential Manager. Leaving a remote key blank keeps the saved key. Check it before fetching models, testing or saving. Loopback endpoints ignore both cloud credential sources.
+**Check the provider before testing.** Windows Credential Manager stores a separate key for each official preset and each custom origin (scheme, host and port). Leaving the field blank keeps that provider's key. The old shared key can migrate only to the first configured remote provider, and only if its slot is empty. **`REWRITER_API_KEY` overrides saved keys across all remote providers.** Loopback endpoints ignore both cloud credential sources.
 
 ### 1. DeepSeek, OpenAI or Gemini
 
@@ -100,7 +100,7 @@ Both language fields accept `auto`, `zh-CN` or `en`. Edit existing sections in p
 
 Under `%APPDATA%\GlobalRewriter\`, `config.toml` stores settings and prompts, `state.json` remembers UI choices, `dict_cache.json` holds words and definitions by language, and `vocabulary.json` holds favorites. Old unprefixed entries count as Chinese definitions. These files can contain readable private content. `logs\rewriter.log` contains redacted diagnostics. Review any excerpt before sharing.
 
-API keys belong in Windows Credential Manager or `REWRITER_API_KEY`. Plaintext `api_key` entries in TOML are ignored with a warning. Remove any you added yourself. **A remote `http://` endpoint sends keys and selected text in cleartext.** Settings warns but allows saving. Use HTTPS for remote providers. The warning exempts loopback addresses including `localhost`, `127.0.0.1` and `[::1]`. See [SECURITY.md](SECURITY.md).
+Plaintext `api_key` entries in TOML are ignored. At startup or reload you can remove one, or move it to an empty remote provider slot. Check `config.toml.v1.bak` separately and rotate any exposed key. **A remote `http://` endpoint sends keys and selected text in cleartext.** Settings warns but allows saving. Use HTTPS for remote providers. The warning exempts loopback addresses including `localhost`, `127.0.0.1` and `[::1]`. See [SECURITY.md](SECURITY.md).
 
 <a id="verify"></a>
 ## Unsigned binary, SmartScreen and verification

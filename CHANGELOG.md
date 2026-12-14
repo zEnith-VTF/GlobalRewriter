@@ -12,11 +12,16 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 - Windows CI checks Python with Ruff, parses the example TOML and GitHub YAML, and treats test warnings as errors. A parallel job checks the packaged EXE size, excludes PIL and verifies isolated Qt startup and shutdown with `--smoke-test`.
 - 80 offline tests for credential storage, Windows startup settings, UI Automation, Qt widgets and application launch modes. CI publishes `coverage.xml` and requires at least 83% statement coverage.
 - Versioned TOML settings and JSON state. The first v1 settings upgrade preserves the original as `config.toml.v1.bak`. Newer or invalid versions are protected from writes.
+- Separate credentials for each provider and custom origin, with a one-time transfer of the old shared key to the configured remote provider. Settings show environment overrides. A confirmation dialog can remove or securely move an ignored plaintext key.
 
 ### Changed
 
 - Separated popup styles, controls, layout and HTML formatting from window interactions. Existing `popup_window` imports still work.
 - Split selection probing, popup requests and rewriting with undo into separate modules. `AppController` still coordinates Qt events, settings and the application lifecycle.
+
+### Fixed
+
+- Detect the fail and null backends in keyring 25.7.0 and fall back to Windows Credential Manager unless the user explicitly selected a backend.
 
 ## [1.1.0] - 2026-12-13
 

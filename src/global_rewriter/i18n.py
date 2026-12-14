@@ -58,8 +58,8 @@ _COPY = {
     "quit": ("退出", "Quit"),
     "set_key": ("设置 API Key", "Set API key"),
     "key_env": (
-        "当前生效：环境变量 {name}（{mask}，优先于凭据管理器）",
-        "Using {name} ({mask}) from the environment. This overrides the stored key.",
+        "环境变量 {name}（{mask}）正在覆盖当前服务商的已存密钥。",
+        "{name} ({mask}) overrides the saved key for this provider.",
     ),
     "key_store": ("当前生效：Windows 凭据管理器（{mask}）", "Using Windows Credential Manager ({mask})."),
     "key_empty": ("当前尚未配置 API Key。", "No API key configured."),
@@ -160,6 +160,30 @@ _COPY = {
     "migration_error": (
         "无法安全迁移 {file}，已保留原文件。",
         "Could not safely upgrade {file}. The original file was kept.",
+    ),
+    "credential_migration_failed": (
+        "无法完成旧密钥迁移。请在设置中检查当前服务商的密钥。",
+        "Could not migrate the previous key. Check this provider’s key in Settings.",
+    ),
+    "plaintext_question": (
+        "config.toml 中有明文 api_key，程序已忽略它。是否清除？操作不会修改旧备份。",
+        "GlobalRewriter ignored a plaintext api_key in config.toml. Remove it? Existing backups will stay unchanged.",
+    ),
+    "plaintext_destination": (
+        "仅在确认密钥属于 {origin} 时选择迁入。",
+        "Move this key only if it belongs to {origin}.",
+    ),
+    "plaintext_move": ("迁入凭据管理器并清除明文", "Move to Credential Manager && Remove"),
+    "plaintext_only": ("仅清除明文", "Remove Only"),
+    "plaintext_remove": ("清除明文（保留现有凭据）", "Remove Plaintext"),
+    "plaintext_keep": ("暂不处理", "Keep for Now"),
+    "plaintext_removed": (
+        "已清除配置中的明文。请检查旧备份，如有必要请到服务商后台轮换密钥。",
+        "Plaintext removed from config.toml. Check old backups and rotate the key with your provider if needed.",
+    ),
+    "plaintext_failed": (
+        "未能安全清除明文，已保留原设置。请检查配置和凭据后重新加载。",
+        "Could not safely remove the plaintext. Check your settings and credentials, then reload.",
     ),
     "plaintext": (
         "已忽略 config.toml 中的明文 api_key。请使用 REWRITER_API_KEY 或托盘菜单设置 API Key。",

@@ -20,10 +20,12 @@ from PyQt5.QtWidgets import (
 
 from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
 from global_rewriter import APP_NAME
+from global_rewriter.config import ApiConfig
 from global_rewriter.prompts import MODE_LABELS
 from global_rewriter.secrets_store import (
     ENV_VAR_NAME,
     delete_api_key,
+    endpoint_origin,
     get_api_key,
     mask_api_key,
     set_api_key,
@@ -114,8 +116,9 @@ QPushButton#DangerBtn:hover {
 class ApiKeyDialog(QDialog):
     """Modal dark dialog for saving or clearing the API Key in Windows Credential Manager."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, base_url: str = ApiConfig.base_url) -> None:
         super().__init__(parent)
+        self._base_url = base_url
         self.setWindowTitle(f"{APP_NAME} — {tr('set_key')}")
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint | Qt.WindowStaysOnTopHint)
         self.setMinimumWidth(480)
@@ -125,7 +128,11 @@ class ApiKeyDialog(QDialog):
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
-        current_key, source = get_api_key()
+        self._provider_label = QLabel(endpoint_origin(base_url), self)
+        self._provider_label.setTextFormat(Qt.PlainText)
+        self._provider_label.setWordWrap(True)
+        layout.addWidget(self._provider_label)
+        current_key, source = get_api_key(base_url)
         if source == "env":
             status_text = Message("key_env", name=ENV_VAR_NAME, mask=mask_api_key(current_key))
         elif source == "keyring":
@@ -135,6 +142,7 @@ class ApiKeyDialog(QDialog):
 
         self._key_status = status_text
         self._status_label = QLabel(status_text, self)
+        self._status_label.setTextFormat(Qt.PlainText)
         self._status_label.setWordWrap(True)
         layout.addWidget(self._status_label)
 
@@ -202,7 +210,7 @@ class ApiKeyDialog(QDialog):
             QMessageBox.warning(self, APP_NAME, tr("key_required"))
             return
         try:
-            set_api_key(val)
+            set_api_key(val, self._base_url)
         except Exception:
             QMessageBox.critical(self, APP_NAME, tr("key_save_error"))
             return
@@ -210,11 +218,28 @@ class ApiKeyDialog(QDialog):
 
     def _on_clear(self) -> None:
         try:
-            delete_api_key()
+            delete_api_key(self._base_url)
         except Exception:
             QMessageBox.critical(self, APP_NAME, tr("key_clear_error"))
             return
         self.accept()
+
+
+def ask_plaintext_action(can_move: bool, base_url: str) -> str:
+    """Default to leaving the file untouched, including when the window is dismissed."""
+    box = QMessageBox(QMessageBox.Warning, APP_NAME, tr("plaintext_question"))
+    box.setTextFormat(Qt.PlainText)
+    if can_move:
+        box.setInformativeText(tr("plaintext_destination", origin=endpoint_origin(base_url)))
+    move = box.addButton(tr("plaintext_move"), QMessageBox.AcceptRole) if can_move else None
+    remove = box.addButton(tr("plaintext_only" if can_move else "plaintext_remove"), QMessageBox.DestructiveRole)
+    keep = box.addButton(tr("plaintext_keep"), QMessageBox.RejectRole)
+    box.setDefaultButton(keep)
+    box.setEscapeButton(keep)
+    box.exec_()
+    if move is not None and box.clickedButton() is move:
+        return "move"
+    return "remove" if box.clickedButton() is remove else "keep"
 
 
 class TrayManager(QObject):

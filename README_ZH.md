@@ -39,7 +39,7 @@
 
 已有 API Key 或已下载本地模型时，以下任一路径约需两分钟。使用发布版时，请从[同一次发布](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)下载 `GlobalRewriter.exe` 和 `SHA256SUMS.txt`，[校验文件](#verify)后启动。单文件包无需安装 Python。右键托盘图标，打开**设置与切换模型…**。
 
-**测试前先核对服务商。** 远程预设共用一份凭据。`REWRITER_API_KEY` 的优先级高于 Windows 凭据管理器。远程接口留空会保留已存的 Key，拉取模型、测试或保存前请核对凭据。本机回环地址不会使用这两种云端凭据。
+**测试前先核对服务商。** Windows 凭据管理器为每个官方预设和每个自定义来源（协议、主机、端口）分别保存 Key。留空会保留当前服务商的 Key。旧共享密钥只会迁到首次配置的远程服务商，且仅在对应槽位为空时迁移。**`REWRITER_API_KEY` 会覆盖所有远程服务商的已存密钥。** 本机回环地址不会使用这两种云端凭据。
 
 ### 1. DeepSeek、OpenAI 或 Gemini
 
@@ -100,7 +100,7 @@ online_pronunciation = true
 
 在 `%APPDATA%\GlobalRewriter\` 下，`config.toml` 保存设置与提示词，`state.json` 保存界面选择，`dict_cache.json` 按语言缓存单词与释义，`vocabulary.json` 保存收藏。旧版无前缀缓存按中文释义读取。这些文件可能含可直接阅读的私人内容。`logs\rewriter.log` 记录脱敏诊断信息，分享片段前仍需人工检查。
 
-请使用 Windows 凭据管理器或 `REWRITER_API_KEY`。TOML 中的明文 `api_key` 会被忽略并告警，误填后仍需自行移除。**远程 `http://` 接口会明文传输 Key 和选中文本。** 设置页会警告但允许保存。远程服务请使用 HTTPS。`localhost`、`127.0.0.1`、`[::1]` 等本机回环地址不显示该告警。详见 [SECURITY.md](SECURITY.md)。
+TOML 中的明文 `api_key` 会被忽略。启动或重新加载时可确认清除，也可以迁入当前远程服务商的空槽位。请另行检查 `config.toml.v1.bak`，并轮换可能已暴露的密钥。**远程 `http://` 接口会明文传输 Key 和选中文本。** 设置页会警告但允许保存。远程服务请使用 HTTPS。`localhost`、`127.0.0.1`、`[::1]` 等本机回环地址不显示该告警。详见 [SECURITY.md](SECURITY.md)。
 
 <a id="verify"></a>
 ## 未签名程序、SmartScreen 与校验

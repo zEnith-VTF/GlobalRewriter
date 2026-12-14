@@ -154,7 +154,7 @@ def test_export_count_and_notifications(manager):
 
 @pytest.mark.parametrize("source", ["env", "keyring"])
 def test_key_dialog_masks_and_reports_storage_errors(app, monkeypatch, source):
-    monkeypatch.setattr(tray, "get_api_key", lambda: ("example-value", source))
+    monkeypatch.setattr(tray, "get_api_key", lambda url: ("example-value", source))
     monkeypatch.setattr(tray, "apply_win11_dark_rounded", Mock())
     messages = Mock()
     monkeypatch.setattr(tray, "QMessageBox", messages)
@@ -171,7 +171,7 @@ def test_key_dialog_masks_and_reports_storage_errors(app, monkeypatch, source):
     save.assert_not_called()
     dialog._input.setText(" example ")
     dialog._on_save()
-    save.assert_called_once_with("example")
+    save.assert_called_once_with("example", dialog._base_url)
     dialog._on_clear()
     assert messages.critical.call_count == 2
     assert dialog.result() != QDialog.Accepted

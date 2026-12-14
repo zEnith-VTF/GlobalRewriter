@@ -29,7 +29,7 @@ def isolate(app, monkeypatch):
     monkeypatch.setattr(controller, "is_autostart_enabled", lambda: False)
     monkeypatch.setattr(controller.TrayManager, "notify", MagicMock())
     for module in (controller, settings_dialog, tray):
-        monkeypatch.setattr(module, "get_api_key", lambda: (None, "none"))
+        monkeypatch.setattr(module, "get_api_key", lambda url: (None, "none"))
     i18n.set_language("zh-CN")
     yield
     i18n.set_language(previous)
@@ -402,3 +402,23 @@ def test_local_startup_and_explicit_key_stay_local(tmp_path, app, monkeypatch):
         assert ctrl._request_credentials() == ("http://localhost:9000/v1", None)
     finally:
         ctrl.shutdown()
+
+
+@pytest.mark.parametrize("language", ["en", "zh-CN"])
+@pytest.mark.parametrize("can_move", [True, False])
+def test_plaintext_dialog_default_and_button_widths(app, monkeypatch, language, can_move):
+    i18n.set_language(language)
+
+    def inspect(box):
+        box.setAttribute(Qt.WA_DontShowOnScreen)
+        box.show()
+        settle(app)
+        assert box.defaultButton().text() == i18n.tr("plaintext_keep")
+        assert len(box.buttons()) == (3 if can_move else 2)
+        assert ("example.test" in box.informativeText()) == can_move
+        assert "private" not in box.informativeText()
+        check_widths(box)
+        box.close()
+
+    monkeypatch.setattr(tray.QMessageBox, "exec_", inspect)
+    assert tray.ask_plaintext_action(can_move, "https://example.test/private") == "keep"

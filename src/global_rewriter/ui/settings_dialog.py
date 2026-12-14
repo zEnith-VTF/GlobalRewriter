@@ -30,6 +30,7 @@ from global_rewriter.secrets_store import (
     delete_api_key,
     get_api_key,
     mask_api_key,
+    provider_slot_for_url,
     set_api_key,
 )
 from global_rewriter.win32_dpi import apply_win11_dark_rounded
@@ -305,6 +306,7 @@ class SettingsDialog(QDialog):
         key_row.addWidget(self._key_clear_btn)
 
         self._key_status_label = QLabel("", self)
+        self._key_status_label.setTextFormat(Qt.PlainText)
         self._key_status_label.setObjectName("SubHint")
         self._key_status_label.setWordWrap(True)
         key_col.addLayout(key_row)
@@ -442,13 +444,21 @@ class SettingsDialog(QDialog):
     def _on_endpoint_changed(self, url: str) -> None:
         # Never carry an unsaved credential across endpoints.
         self._key_edit.clear()
-        if is_loopback_url(url) != self._local:
-            self._refresh_key_status()
+        self._key_toggle_btn.setChecked(False)
+        with QSignalBlocker(self._preset_combo):
+            index = next(
+                (i for i, preset in enumerate(PROVIDER_PRESETS) if preset.base_url == url.strip().rstrip("/")),
+                len(PROVIDER_PRESETS) - 1,
+            )
+            self._preset_combo.setCurrentIndex(index)
+        self._refresh_key_status()
 
     def _refresh_key_status(self) -> None:
-        self._local = is_loopback_url(self._base_url_edit.text())
+        url = self._base_url_edit.text()
+        self._local = is_loopback_url(url)
+        self._key_clear_btn.setEnabled(self._local or bool(provider_slot_for_url(url)))
         self._key_edit.setPlaceholderText(tr("key_optional" if self._local else "key_keep"))
-        key, source = (None, "local") if self._local else get_api_key()
+        key, source = (None, "local") if self._local else get_api_key(url)
         if source == "local":
             self._key_status = Message("key_local")
         elif source == "env":
@@ -479,8 +489,7 @@ class SettingsDialog(QDialog):
         preset: ProviderPreset = self._preset_combo.itemData(index)
         if not preset:
             return
-        if preset.base_url:
-            self._base_url_edit.setText(preset.base_url)
+        self._base_url_edit.setText(preset.base_url)
         if preset.models:
             self._populate_models(preset.models, preset.models[0])
 
@@ -490,19 +499,17 @@ class SettingsDialog(QDialog):
 
     def _effective_api_key_for_probe(self) -> str | None:
         typed = self._key_edit.text().strip()
-        if typed:
-            return typed
         if self._local:
-            return None
-        stored, _ = get_api_key()
-        return stored
+            return typed or None
+        stored, source = get_api_key(self._base_url_edit.text())
+        return stored if source == "env" else typed or stored
 
     def _on_clear_key(self) -> None:
         if self._local:
             self._key_edit.clear()
             return
         try:
-            delete_api_key()
+            delete_api_key(self._base_url_edit.text())
             self._key_edit.clear()
             self.api_key_changed = True
             self._refresh_key_status()
@@ -589,7 +596,7 @@ class SettingsDialog(QDialog):
             self.result_local_api_key = new_key or None
         elif new_key:
             try:
-                set_api_key(new_key)
+                set_api_key(new_key, base_url)
                 self.api_key_changed = True
             except Exception:
                 QMessageBox.critical(self, APP_NAME, tr("key_save_error"))

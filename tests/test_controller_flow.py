@@ -104,7 +104,7 @@ def test_selecting_second_paragraph_while_popup_open_closes_popup_and_shows_new_
         via_uia=True,
         selection_rect=(120, 300, 420, 322),
     )
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_point_on_non_text_surface", lambda x, y: False)
 
     ctrl = AppController(
@@ -170,7 +170,7 @@ def test_hotkey_offline_failure_does_not_touch_original_text(
     mock_uia = MagicMock()
     mock_uia.is_password_focused.return_value = False
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
 
@@ -214,7 +214,7 @@ def test_hotkey_success_saves_undo_and_undo_restores_original(
     mock_uia.has_active_uia_selection.return_value = False
     mock_uia.try_select_preceding_text.return_value = True
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
     monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 12345)
@@ -263,7 +263,7 @@ def test_hotkey_busy_lock_ignores_concurrent_presses(
     mock_uia = MagicMock()
     mock_uia.is_password_focused.return_value = False
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
     monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 12345)
@@ -306,7 +306,7 @@ def test_popup_readonly_disables_replace_but_keeps_copy_enabled(
     llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler))
     mock_cb = MagicMock()
     mock_uia = MagicMock()
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
 
     ctrl = AppController(
         config_path=tmp_path / "config.toml",
@@ -389,7 +389,7 @@ def test_webpage_double_click_auto_translate_rules_and_flow(
     llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler))
     mock_cb = MagicMock()
     mock_uia = MagicMock()
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
 
     ctrl = AppController(
         config_path=tmp_path / "config.toml",
@@ -458,7 +458,7 @@ def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeyp
         llm_calls["count"] += 1
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
 
     def make_ctx() -> SelectionContext:
         return SelectionContext(
@@ -532,8 +532,8 @@ def test_pronunciation_follows_settings_save_and_reload(qapp, tmp_path: Path, mo
     play = MagicMock()
     monkeypatch.setattr("global_rewriter.controller.play_word_pronunciation_async", play)
     monkeypatch.setattr("global_rewriter.controller.is_autostart_enabled", lambda: False)
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: (None, "none"))
-    monkeypatch.setattr("global_rewriter.ui.settings_dialog.get_api_key", lambda: (None, "none"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: (None, "none"))
+    monkeypatch.setattr("global_rewriter.ui.settings_dialog.get_api_key", lambda url: (None, "none"))
     monkeypatch.setattr("global_rewriter.controller.TrayManager.notify", MagicMock())
 
     initial_states = []
@@ -592,7 +592,7 @@ def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path,
         captured_sys.append(body["messages"][0]["content"])
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     mock_cb = MagicMock()
 
     ctrl = AppController(

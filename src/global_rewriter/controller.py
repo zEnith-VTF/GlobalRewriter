@@ -15,18 +15,21 @@ from global_rewriter.autostart import is_autostart_enabled, set_autostart_enable
 from global_rewriter.clipboard_win import ClipboardManager
 from global_rewriter.config import (
     UiState, get_config_path, get_state_path, load_config, load_state, save_state,
-    update_api_settings_in_config, update_ui_settings_in_config,
+    scrub_plaintext_api_key_in_config, update_api_settings_in_config, update_ui_settings_in_config,
 )
 from global_rewriter.dict_store import DictionaryStore
 from global_rewriter.i18n import Message, render, set_language, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
+from global_rewriter.migrations import CURRENT_CONFIG_SCHEMA_VERSION
 from global_rewriter.popup_flow import PopupFlow
 from global_rewriter.prompts import (
     MODE_LABELS, MODE_TO_WRITE_TONE, build_hotkey_prompt, build_translate_prompt, build_write_prompt,
 )
 from global_rewriter.pronunciation import play_word_pronunciation_async
 from global_rewriter.rewrite_flow import RewriteFlow, UndoRecord, resolve_hotkey_mode
-from global_rewriter.secrets_store import get_api_key
+from global_rewriter.secrets_store import (
+    get_api_key, has_stored_api_key, migrate_legacy_api_key, provider_slot_for_url, store_plaintext_if_empty,
+)
 from global_rewriter.selection_flow import (
     SelectionContext, SelectionFlow, compute_selection_anchor, should_auto_open_translate, validate_selection_text,
 )
@@ -35,7 +38,7 @@ from global_rewriter.ui.floating_icon import FloatingIconWidget
 from global_rewriter.ui.popup_window import PopupWindow
 from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.ui.status_pill import StatusPillWidget
-from global_rewriter.ui.tray import ApiKeyDialog, TrayManager
+from global_rewriter.ui.tray import ApiKeyDialog, TrayManager, ask_plaintext_action
 from global_rewriter.win32_input import (
     InputHookService, SelectionGestureEvent, get_cursor_physical_pos, is_ime_composing,
     is_point_on_non_text_surface, is_point_on_own_process_window, restore_foreground_window,
@@ -91,6 +94,7 @@ class AppController(QObject):
         self._dict_store = DictionaryStore(self._config_path.parent)
 
         self._own_pid = os.getpid()
+        self._diagnostic_mode = measure_footprint
         self._paused = measure_footprint
 
         # Resolve platform functions at call time, even when replaced after startup.
@@ -168,6 +172,7 @@ class AppController(QObject):
             self._tray.set_enabled(False)
             return
 
+        self._migrate_configured_key()
         # Surface startup warnings / hotkey conflicts / missing API key hint
         if conflicts:
             msg = "\n".join(map(render, conflicts))
@@ -176,20 +181,71 @@ class AppController(QObject):
         elif startup_warnings:
             self._tray.notify(APP_NAME, startup_warnings[0], is_error=True)
         elif not is_loopback_url(self._config.api.base_url):
-            api_key, _ = get_api_key()
+            api_key, _ = get_api_key(self._config.api.base_url)
             if not api_key:
                 self._tray.notify(
                     APP_NAME,
                     tr("started"),
                     is_error=False,
                 )
+        self._review_plaintext()
+
+    def _migrate_configured_key(self) -> None:
+        """Never let a retry follow a provider change, even after a restart."""
+        if self._diagnostic_mode or not self._config.loaded_from_disk:
+            return
+        if self._config.schema_version != CURRENT_CONFIG_SCHEMA_VERSION:
+            return
+        url = self._config.api.base_url
+        slot = provider_slot_for_url(url)
+        if not slot or self._state.legacy_key_slot not in ("", slot):
+            return
+        self._state.legacy_key_slot = slot
+        if not save_state(self._state, self._state_path):
+            self._tray.notify(APP_NAME, tr("credential_migration_failed"), is_error=True)
+            return
+        if migrate_legacy_api_key(url):
+            self._state.legacy_key_slot = "done"
+            save_state(self._state, self._state_path)
+        else:
+            self._tray.notify(APP_NAME, tr("credential_migration_failed"), is_error=True)
+
+    def _review_plaintext(self) -> None:
+        cfg = self._config
+        if self._diagnostic_mode or not cfg.has_plaintext_api_key:
+            return
+        if cfg.schema_version != CURRENT_CONFIG_SCHEMA_VERSION:
+            return
+        url = cfg.api.base_url
+        can_move = cfg.plaintext_nonempty and bool(provider_slot_for_url(url))
+        if can_move:
+            try:
+                can_move = not has_stored_api_key(url)
+            except Exception:
+                can_move = False
+        try:
+            snapshot = self._config_path.read_bytes()
+            action = ask_plaintext_action(can_move, url)
+            if action not in ("move", "remove") or (action == "move" and not can_move):
+                return
+            scrub_plaintext_api_key_in_config(
+                self._config_path,
+                expected=snapshot,
+                expected_url=url,
+                move=(lambda value: store_plaintext_if_empty(url, value)) if action == "move" else None,
+            )
+        except Exception:
+            self._tray.notify(APP_NAME, tr("plaintext_failed"), is_error=True)
+            return
+        self._config = replace(self._config, has_plaintext_api_key=False, plaintext_nonempty=False)
+        self._tray.notify(APP_NAME, tr("plaintext_removed"), is_error=False)
 
     def _request_credentials(self) -> tuple[str, str | None]:
         base_url = self._config.api.base_url
         if is_loopback_url(base_url):
             local = self._local_credential
             return base_url, local[1] if local and local[0] == base_url else None
-        return base_url, get_api_key()[0]
+        return base_url, get_api_key(base_url)[0]
 
     @property
     def floating_enabled(self) -> bool:
@@ -401,6 +457,7 @@ class AppController(QObject):
             language_changed = new_cfg.ui != self._config.ui
             self._config = new_cfg
             set_language(new_cfg.ui.ui_language)
+            self._migrate_configured_key()
             if api_changed:
                 self._llm.update_config(new_cfg.api)
             self._tray.notify(
@@ -434,10 +491,11 @@ class AppController(QObject):
             self._llm.update_config(new_cfg.api)
         self._config = new_cfg
         set_language(new_cfg.ui.ui_language)
+        self._migrate_configured_key()
         self._floating_icon.set_auto_hide_ms(new_cfg.floating_icon.auto_hide_ms)
         self._popup.update_target_languages(new_cfg.translation.target_languages)
         self._hooks.selection_enabled = self._selection_hook_needed
-        conflicts = self._hooks.reload_hotkeys(self._hotkey_map())
+        conflicts = [] if self._diagnostic_mode else self._hooks.reload_hotkeys(self._hotkey_map())
 
         notes = conflicts + warnings
         if notes:
@@ -445,14 +503,15 @@ class AppController(QObject):
         else:
             self._tray.notify(APP_NAME, tr("reloaded"), is_error=False)
         logger.info("Reloaded configuration (conflicts=%d, warnings=%d)", len(conflicts), len(warnings))
+        self._review_plaintext()
 
     def _on_set_api_key(self) -> None:
         if is_loopback_url(self._config.api.base_url):
             self._on_open_settings()
             return
-        dlg = ApiKeyDialog()
+        dlg = ApiKeyDialog(base_url=self._config.api.base_url)
         if dlg.exec_() == dlg.Accepted:
-            api_key, source = get_api_key()
+            api_key, source = get_api_key(self._config.api.base_url)
             if api_key:
                 self._tray.notify(
                     APP_NAME,
