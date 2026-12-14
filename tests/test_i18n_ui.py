@@ -292,6 +292,21 @@ def test_tray_hit_keeps_popup_but_regular_outside_click_closes(ctrl, monkeypatch
     assert not ctrl._popup.isVisible() and not ctrl._hooks.popup_visible
 
 
+def test_dictionary_inflections_share_one_model_request(ctrl, app):
+    ctrl._llm.stream_completion.return_value = "run\nv. 跑步"
+    for index, form in enumerate(("running", "ran", "runs")):
+        ctx = SelectionContext(form, 1, 1, "msedge.exe", False, 90, 130, gesture="double_click")
+        ctrl._on_probe_ready_main(ctrl._probe_seq, ctx)
+        wait_until(app, lambda: not ctrl._popup._is_streaming)
+        assert f"run ← {form}" in ctrl._popup._output_view.toPlainText()
+        if index == 0:
+            ctrl._popup._star_btn.click()
+        assert ctrl._popup._is_favorite
+    ctrl._llm.stream_completion.assert_called_once()
+    assert ctrl._llm.stream_completion.call_args.kwargs["user_text"] == "run"
+    assert ctrl._dict_store.get_cached("run") == "run\nv. 跑步"
+
+
 def test_modal_save_then_pinned_dictionary_cache_on_tray_switch(ctrl, app, monkeypatch):
     class HiddenSettings(SettingsDialog):
         def exec_(self):

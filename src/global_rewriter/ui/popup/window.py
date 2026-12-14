@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import html
 from ctypes import wintypes
 
 from PyQt5.QtCore import QPoint, QSignalBlocker, Qt, QTimer, pyqtSignal
@@ -55,6 +56,7 @@ class PopupWindow(QWidget):
         self._is_editable = True
         self._is_streaming = False
         self._is_word_lookup = False
+        self._word_hint = ""
         self._diff_enabled = False
         self._is_favorite = False
         self._source_text = ""
@@ -184,6 +186,9 @@ class PopupWindow(QWidget):
         self._is_favorite = is_favorite
         self._star_btn.setIcon(self._star_icon_on if is_favorite else self._star_icon_off)
         self._star_btn.setToolTip(tr("unstar" if is_favorite else "star"))
+
+    def set_word_hint(self, lemma: str, surface: str) -> None:
+        self._word_hint = f"{lemma} ← {surface}" if lemma != surface.lower() else ""
 
     def _update_dict_controls_visibility(self) -> None:
         show_dict = self._active_tab == "translate" and self._is_word_lookup
@@ -424,6 +429,8 @@ class PopupWindow(QWidget):
             source=self._source_text,
             is_word_lookup=self._is_word_lookup,
         )
+        if self._is_word_lookup and self._word_hint:
+            rendered = f'<div style="color: #9BA0AA;">{html.escape(self._word_hint)}</div>' + rendered
         self._output_view.setHtml(rendered)
         if scroll_to_bottom and at_bottom:
             sb.setValue(sb.maximum())

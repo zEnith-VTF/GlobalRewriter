@@ -14,6 +14,7 @@ from PyQt5.QtWidgets import QFileDialog
 from global_rewriter import APP_NAME
 from global_rewriter.config import save_state
 from global_rewriter.i18n import Message, tr
+from global_rewriter.lemmatizer import LemmaResult, lemmatize_english_word
 from global_rewriter.llm_client import LLMError
 from global_rewriter.prompts import build_translate_prompt, build_write_prompt
 from global_rewriter.selection_flow import SelectionContext
@@ -34,6 +35,7 @@ class PopupFlow:
         app._stream_cancel_event: threading.Event | None = None
         app._popup_cache: dict[tuple[str, str], str] = {}
         app._last_popup_had_key_error = False
+        app._word_result: LemmaResult | None = None
 
         app._popup = window(
             target_languages=app._config.translation.target_languages,
@@ -154,6 +156,7 @@ class PopupFlow:
         )
 
         is_dict_card = False
+        app._word_result = None
         if tab == "translate":
             system_prompt, src_label, resolved_target = build_translate_prompt(
                 ctx.text,
@@ -165,7 +168,10 @@ class PopupFlow:
             is_dict_card = src_label == "dictionary"
             app._popup.set_context_badges(translate_direction=(src_label, resolved_target))
             if is_dict_card:
-                app._popup.set_favorite_state(app._dict_store.is_favorite(ctx.text))
+                word = lemmatize_english_word(ctx.text)
+                app._word_result = word
+                app._popup.set_word_hint(word.lemma, word.surface)
+                app._popup.set_favorite_state(app._dict_store.is_favorite(word.lemma))
             cache_key = ("dictionary" if is_dict_card else "translate", resolved_target)
             mode_tag = "popup:dictionary" if is_dict_card else "popup:translate"
         else:
@@ -190,7 +196,9 @@ class PopupFlow:
 
         # Persistent local dictionary cache: instant 0ms & 0-token lookup for previously queried words!
         if is_dict_card and not force_refresh:
-            persisted = app._dict_store.get_cached(ctx.text, resolved_target)
+            persisted = app._dict_store.get_cached(word.lemma, resolved_target)
+            if not persisted and word.changed:
+                persisted = app._dict_store.get_cached(word.surface, resolved_target)
             if persisted:
                 app._popup_cache[cache_key] = persisted
                 app._popup.show_cached_result(
@@ -204,7 +212,7 @@ class PopupFlow:
         app._last_popup_had_key_error = False
         app._popup.begin_streaming(is_word_lookup=is_dict_card)
 
-        source_text = ctx.text.strip() if is_dict_card else ctx.text
+        source_text = word.lemma if is_dict_card else ctx.text
 
         def _stream_worker() -> None:
             t0 = time.perf_counter()
@@ -244,9 +252,9 @@ class PopupFlow:
             return
         app._popup_cache[cache_key] = full_text
         kind, target = cache_key
-        if kind == "dictionary" and app._active_selection is not None:
+        if kind == "dictionary" and app._word_result is not None:
             # A language switch during streaming must not relabel this result.
-            app._dict_store.put_cached(app._active_selection.text, full_text, target)
+            app._dict_store.put_cached(app._word_result.lemma, full_text, target)
         if app._popup.isVisible():
             app._popup.finish_streaming(full_text, elapsed_s)
 
@@ -279,7 +287,7 @@ class PopupFlow:
         if ctx is None:
             return
         self.pronounce(
-            ctx.text.strip(),
+            app._word_result.lemma if app._word_result else ctx.text.strip(),
             accent=accent,
             proxy=app._config.api.proxy,
             online_enabled=app._config.api.online_pronunciation,
@@ -289,7 +297,8 @@ class PopupFlow:
         ctx = app._active_selection
         if ctx is None:
             return
-        starred = app._dict_store.toggle_favorite(ctx.text.strip(), definition_text)
+        headword = app._word_result.lemma if app._word_result else ctx.text.strip()
+        starred = app._dict_store.toggle_favorite(headword, definition_text)
         app._popup.set_favorite_state(starred)
         app._tray.set_vocab_count(app._dict_store.favorite_count())
 

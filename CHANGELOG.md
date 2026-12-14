@@ -6,6 +6,7 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- English dictionary lookups share cached definitions and favorites across inflected forms. The card shows the original selection beside its lemma.
 - GitHub build provenance attestations for the Windows EXE and `SHA256SUMS.txt`. Release notes now include the EXE's SHA-256, a VirusTotal lookup link and the GitHub CLI verification command.
 - A pull request template with verification and privacy checks, and a Contributor Covenant v2.1 Code of Conduct with private reporting instructions.
 - Separate SHA-256 dependency locks for Windows Python 3.11 runtime and development environments. CI and release builds install verified wheels, and releases record build tool versions and use a fixed Python hash seed.
