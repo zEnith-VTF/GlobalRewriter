@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import sys
+import tempfile
 from ctypes import wintypes
 
 from global_rewriter import APP_NAME
@@ -40,7 +41,15 @@ def main() -> int:
 
     # 2. Prevent duplicate tray instances and conflicting hooks.
     measure = "--measure-footprint" in sys.argv[1:]
-    mutex_name = MUTEX_NAME + "_Footprint" if measure else MUTEX_NAME
+    smoke = "--smoke-test" in sys.argv[1:]
+    mutex_name = MUTEX_NAME
+    if smoke:
+        mutex_name += "_Smoke"
+        # Isolate even a manual smoke run before initializing logs or configuration.
+        profile = tempfile.mkdtemp(prefix="GlobalRewriter-smoke-")
+        os.environ["APPDATA"] = os.environ["LOCALAPPDATA"] = profile
+    elif measure:
+        mutex_name += "_Footprint"
     mutex_handle, already_exists = _acquire_single_instance_mutex(mutex_name)
     if already_exists:
         if mutex_handle:
@@ -77,7 +86,7 @@ def main() -> int:
 
     from global_rewriter.controller import AppController
 
-    controller = AppController(measure_footprint=measure)
+    controller = AppController(start_hooks=not smoke, measure_footprint=measure or smoke)
     app.aboutToQuit.connect(controller.shutdown)
     gc.collect()
 
@@ -91,7 +100,10 @@ def main() -> int:
     except Exception:
         pass
 
-    if measure:
+    if smoke:
+        logger.info("Smoke test ready GUI PID=%d", os.getpid())
+        QTimer.singleShot(1_500, Qt.PreciseTimer, app.quit)
+    elif measure:
         # PID distinguishes the Qt process from the one-file unpacking parent.
         logger.info("Footprint ready GUI PID=%d", os.getpid())
         QTimer.singleShot(30_000, Qt.PreciseTimer, app.quit)

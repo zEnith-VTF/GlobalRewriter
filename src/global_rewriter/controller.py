@@ -17,7 +17,6 @@ from global_rewriter import APP_NAME
 from global_rewriter.autostart import is_autostart_enabled, set_autostart_enabled
 from global_rewriter.clipboard_win import ClipboardManager
 from global_rewriter.config import (
-    AppConfig,
     UiState,
     get_config_path,
     get_state_path,

@@ -23,7 +23,9 @@ def test_complete_once_success_and_payload() -> None:
             200,
             json={
                 "choices": [
-                    {"message": {"content": "I'll take another look at this tomorrow.\nLet me know if anything comes up."}}
+                    {"message": {"content": (
+                        "I'll take another look at this tomorrow.\nLet me know if anything comes up."
+                    )}}
                 ]
             },
         )
@@ -46,12 +48,12 @@ def test_complete_once_success_and_payload() -> None:
 
 def test_stream_completion_sse_ignores_reasoning_and_keepalive() -> None:
     sse_body = (
-        ": keep-alive\n\n"
-        'data: {"choices":[{"delta":{"reasoning_content":"thinking..."}}]}\n\n'
-        'data: {"choices":[{"delta":{"content":"I\'ll take "}}]}\n\n'
-        'data:{"choices":[{"delta":{"content":"another look tomorrow."}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b": keep-alive\n\n"
+        b'data: {"choices":[{"delta":{"reasoning_content":"thinking..."}}]}\n\n'
+        b'data: {"choices":[{"delta":{"content":"I\'ll take "}}]}\n\n'
+        b'data:{"choices":[{"delta":{"content":"another look tomorrow."}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -75,10 +77,10 @@ def test_stream_completion_sse_ignores_reasoning_and_keepalive() -> None:
 
 def test_stream_completion_cancellation() -> None:
     sse_body = (
-        'data: {"choices":[{"delta":{"content":"Part 1 "}}]}\n\n'
-        'data: {"choices":[{"delta":{"content":"Part 2"}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b'data: {"choices":[{"delta":{"content":"Part 1 "}}]}\n\n'
+        b'data: {"choices":[{"delta":{"content":"Part 2"}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
@@ -366,7 +367,7 @@ def editor(p, index, writing):
 
 def pointer(p, frame, keys, clicks):
     x, y = keys[0][1]
-    for (a, (x1, y1)), (b, (x2, y2)) in zip(keys, keys[1:]):
+    for (a, (x1, y1)), (b, (x2, y2)) in pairwise(keys):
         if frame < a:
             break
         t = ease((frame - a) / (b - a))

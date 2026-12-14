@@ -46,7 +46,8 @@ Add `--upgrade` to both compilation runs for an intentional dependency update. R
 Ensure all unit tests pass on Windows before opening a Pull Request:
 
 ```powershell
-.\.venv\Scripts\pytest -v -W error
+.\.venv\Scripts\ruff check src tests scripts
+.\.venv\Scripts\pytest -v -W error --cov=global_rewriter --cov-report=term-missing --cov-report=xml
 ```
 
 When adding features or fixing bugs, please include corresponding unit tests under `tests/`. Network tests must use `httpx.MockTransport` so CI runs completely offline without hitting real endpoints.
@@ -57,9 +58,10 @@ When adding features or fixing bugs, please include corresponding unit tests und
 $env:PYTHONHASHSEED = "0"
 $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
 .\.venv\Scripts\pyinstaller --clean --noconfirm GlobalRewriter.spec
+.\.venv\Scripts\python scripts/smoke_test.py
 ```
 
-The portable binary is output to `dist\GlobalRewriter.exe`. Please keep dependencies lean so background RAM stays comfortably below the 80 MB budget.
+The smoke check inspects `dist\GlobalRewriter.exe` for size and bundled PIL modules. It runs `--smoke-test` in a temporary profile without credentials, startup checks or input hooks, then checks the Qt readiness and shutdown log entries. Please keep dependencies lean so background RAM stays comfortably below the 80 MB budget.
 
 ## Code & Privacy Guidelines
 

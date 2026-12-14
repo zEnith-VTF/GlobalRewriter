@@ -93,12 +93,14 @@ DEFAULT_WORD_LOOKUP_PROMPT = (
     "    <concise Chinese translation of the example>"
 )
 
-DEFAULT_WORD_LOOKUP_EN_PROMPT = """You are a concise English dictionary. For the user's English word, write only in English, using plain text without Markdown stars or code fences. Give UK and US IPA, up to three common parts of speech with clear, short English definitions, and one natural English example. Use this format:
-<word>   UK /.../   US /.../
-
-<pos>. <short English definition>
-
-e.g. <one natural English sentence>"""
+DEFAULT_WORD_LOOKUP_EN_PROMPT = (
+    "You are a concise English dictionary. For the user's English word, write only in English, "
+    "using plain text without Markdown stars or code fences. Give UK and US IPA, up to three common "
+    "parts of speech with clear, short English definitions, and one natural English example. Use this format:\n"
+    "<word>   UK /.../   US /.../\n\n"
+    "<pos>. <short English definition>\n\n"
+    "e.g. <one natural English sentence>"
+)
 
 DEFAULT_DOUBLE_CLICK_TRANSLATE_PROCESSES: tuple[str, ...] = (
     "chrome.exe",

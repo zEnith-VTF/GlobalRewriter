@@ -113,7 +113,8 @@ _COPY = {
     "online_tip": ("在线发音会将单词发送至 dict.youdao.com", "Online pronunciation sends the word to dict.youdao.com"),
     "http_warning": (
         "警告：API Key 和选中文本将通过明文 HTTP 传输。请改用 HTTPS，或仅在本机使用 HTTP 连接 Ollama。",
-        "Warning: Your API key and selected text will be sent over unencrypted HTTP. Use HTTPS or limit HTTP to local Ollama.",
+        "Warning: Your API key and selected text will be sent over unencrypted HTTP. "
+        "Use HTTPS or limit HTTP to local Ollama.",
     ),
     "test": ("测试连接", "Test connection"),
     "advanced": ("高级配置 (config.toml)", "Advanced (config.toml)"),
@@ -203,7 +204,10 @@ _COPY = {
         "API 地址或模型不存在 (404)，请检查接口地址和模型。",
         "Endpoint or model not found (404). Check the base URL and model.",
     ),
-    "rate_limit": ("API 请求过于频繁或额度不足 (429)，请稍后再试。", "Rate limit or quota reached (429). Try again later."),
+    "rate_limit": (
+        "API 请求过于频繁或额度不足 (429)，请稍后再试。",
+        "Rate limit or quota reached (429). Try again later.",
+    ),
     "server_error": ("模型服务端错误 ({status})，请稍后重试。", "Model server error ({status}). Try again later."),
     "api_error": ("API 请求失败 (HTTP {status})。", "API request failed (HTTP {status})."),
     "timeout": ("请求超时，请检查网络或代理设置。", "Request timed out. Check your network and proxy."),

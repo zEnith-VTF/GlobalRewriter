@@ -53,19 +53,27 @@ def test_compute_selection_anchor_uia_and_drag_directions() -> None:
     assert compute_selection_anchor((180, 190, 520, 214), ev) == (520, 214, 180, 190)
 
     # 2. Fallback single-line drag right -> left STILL anchors to right side & text bottom!
-    rtl = SelectionGestureEvent(phys_x=200, phys_y=204, gesture="drag", alt_held=False, down_phys_x=500, down_phys_y=200)
+    rtl = SelectionGestureEvent(
+        phys_x=200, phys_y=204, gesture="drag", alt_held=False, down_phys_x=500, down_phys_y=200
+    )
     assert compute_selection_anchor(None, rtl) == (500, 212, 200, 192)
 
     # 3. Fallback multi-line drag top -> bottom anchors to bottom end
-    ml_down = SelectionGestureEvent(phys_x=350, phys_y=320, gesture="drag", alt_held=False, down_phys_x=200, down_phys_y=200)
+    ml_down = SelectionGestureEvent(
+        phys_x=350, phys_y=320, gesture="drag", alt_held=False, down_phys_x=200, down_phys_y=200
+    )
     assert compute_selection_anchor(None, ml_down) == (350, 330, None, 310)
 
     # 4. Fallback multi-line drag bottom -> top anchors to lower line (down pos)
-    ml_up = SelectionGestureEvent(phys_x=200, phys_y=200, gesture="drag", alt_held=False, down_phys_x=380, down_phys_y=320)
+    ml_up = SelectionGestureEvent(
+        phys_x=200, phys_y=200, gesture="drag", alt_held=False, down_phys_x=380, down_phys_y=320
+    )
     assert compute_selection_anchor(None, ml_up) == (380, 330, None, 310)
 
     # 5. Fallback double-click offsets tightly right and below baseline
-    dbl = SelectionGestureEvent(phys_x=300, phys_y=250, gesture="double_click", alt_held=False, down_phys_x=300, down_phys_y=250)
+    dbl = SelectionGestureEvent(
+        phys_x=300, phys_y=250, gesture="double_click", alt_held=False, down_phys_x=300, down_phys_y=250
+    )
     assert compute_selection_anchor(None, dbl) == (304, 260, None, 240)
 
 
@@ -73,9 +81,9 @@ def test_selecting_second_paragraph_while_popup_open_closes_popup_and_shows_new_
     qapp, tmp_path: Path, monkeypatch
 ) -> None:
     sse = (
-        'data: {"choices":[{"delta":{"content":"First translation"}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b'data: {"choices":[{"delta":{"content":"First translation"}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
@@ -288,9 +296,9 @@ def test_popup_readonly_disables_replace_but_keeps_copy_enabled(
     qapp, tmp_path: Path, monkeypatch
 ) -> None:
     sse = (
-        'data: {"choices":[{"delta":{"content":"Translated text"}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b'data: {"choices":[{"delta":{"content":"Translated text"}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
@@ -369,7 +377,7 @@ def test_webpage_double_click_auto_translate_rules_and_flow(
     sse = (
         'data: {"choices":[{"delta":{"content":"era   英 /ˈɪərə/\\nn. 时代；年代；纪元"}}]}\n\n'
         "data: [DONE]\n\n"
-    ).encode("utf-8")
+    ).encode()
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         import json
@@ -444,7 +452,7 @@ def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeyp
     sse = (
         'data: {"choices":[{"delta":{"content":"serendipity  英 /ˌserənˈdɪpəti/\\nn. 机缘巧合"}}]}\n\n'
         "data: [DONE]\n\n"
-    ).encode("utf-8")
+    ).encode()
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         llm_calls["count"] += 1
@@ -573,9 +581,9 @@ def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path,
     """Custom instruction reaches LLM; Diff view highlights HTML while Copy uses clean plain text."""
     captured_sys: list[str] = []
     sse = (
-        'data: {"choices":[{"delta":{"content":"This feature takes two days."}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b'data: {"choices":[{"delta":{"content":"This feature takes two days."}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         import json
