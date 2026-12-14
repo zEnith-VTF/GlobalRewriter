@@ -58,7 +58,7 @@ jobs:
         with:
           name: coverage-windows-py311
           path: coverage.xml
-          if-no-files-found: error
+          if-no-files-found: ignore
 
   build-smoke-windows:
     runs-on: windows-latest

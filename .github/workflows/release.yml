@@ -39,7 +39,7 @@ jobs:
           pyinstaller --version
 
       - name: Run test suite
-        run: pytest -v
+        run: pytest -v -W error
 
       - name: Build single-file executable
         shell: pwsh
@@ -47,6 +47,9 @@ jobs:
           $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
           if ($LASTEXITCODE -or $env:SOURCE_DATE_EPOCH -notmatch '^\d+$') { throw 'Missing commit timestamp' }
           pyinstaller --clean --noconfirm GlobalRewriter.spec
+
+      - name: Check archive size, exclude PIL and smoke-test the Qt event loop
+        run: python scripts/smoke_test.py
 
       - name: Generate SHA256 checksums
         shell: pwsh
