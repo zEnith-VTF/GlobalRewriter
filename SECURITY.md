@@ -16,9 +16,26 @@ Use the [release list](https://github.com/zEnith-VTF/GlobalRewriter/releases) to
 2. If the private option is unavailable, ask the maintainer in [Discussions](https://github.com/zEnith-VTF/GlobalRewriter/discussions) or a public issue **only for a private contact method**. Wait for a private channel before sharing any details. [GitHub explains how private reporting works](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately).
 3. In the private channel, include the release or commit, Windows build, affected feature, impact and minimal reproduction using fictional input. Coordinate disclosure with the maintainer.
 
-Never post real keys, Authorization headers, private prompts, selected text, model output or full logs. If a key has been exposed, revoke it with its provider and replace it. Deleting a public comment alone cannot revoke a key.
+Never post real keys, Authorization headers, private prompts, screenshots, selected or recognized text, model output or full logs. If a key has been exposed, revoke it with its provider and replace it. Deleting a public comment alone cannot revoke a key.
 
 ## Data and trust boundaries
+
+### Screenshot OCR
+
+- **Capture.** Pressing `Ctrl+Alt+Q` or choosing **Screenshot OCR** freezes the entire virtual desktop in memory for region selection. The app uses ordinary user-mode GDI capture without injecting code into other processes. Selecting a region or cancelling releases the full frame. The app keeps the cropped PNG in memory for recognition and retry. It does not save or log screenshot files.
+- **Lifetime.** Closing the popup, cancelling, starting a new selection, pausing or quitting drops the controller's reference to the crop. Cancellation is cooperative. An in-flight worker may hold its copy until it returns, and cancellation cannot recall an image already sent.
+- **Default recognition.** Windows 11's `Windows.Media.Ocr` uses installed OCR language packs locally without a key. The default `engine = "windows"` and `auto_fallback_to_vision = false` keep images local unless you request a vision retry.
+- **Vision consent.** **Vision OCR** or **Retry with Vision** sends the current crop once. Choosing the vision engine in Settings sends each subsequent crop. Enabling automatic fallback sends a crop when Windows lacks a language pack, finds no text or cannot run recognition. Both persistent choices are opt-in. Only select pixels you are willing to share.
+- **Vision destination.** The app re-encodes the crop without PNG metadata, scales the longest edge down to at most 2,048 pixels and includes the image as a base64 data URL with a transcription prompt. The request uses the configured model endpoint and its applicable credentials. The vision model override changes the model on that endpoint. A local vision-capable Ollama model can handle this step on loopback.
+- **Recognized text.** Successful recognition immediately starts lookup or translation. Even with offline OCR, a dictionary miss or a sentence can send text to the configured model automatically. Write and AI Deep Dive also use that endpoint. Dictionary caches, favorites and exports can retain words and definitions. **Copy OCR** writes text to the ordinary clipboard, which may keep history.
+
+### Manual update checks
+
+Only **Check for updates** in the tray or Settings starts a check. The app makes one HTTPS GET to `https://api.github.com/repos/zEnith-VTF/GlobalRewriter/releases/latest` per check, with one check allowed at a time. There are no startup checks or background polls. A separate client sends the host, an Accept header and a User-Agent containing the app version. It sends no credentials, cookies, selections, screenshots or configuration to GitHub and follows no redirects. GitHub can see the source IP. The configured or system proxy may carry the request.
+
+Release notes appear as plain text. The app accepts stable numeric version tags and validates the repository and tag URL. Opening the official Releases page is a separate browser action subject to your browser's settings. **Copy Scoop command** puts the fixed text `scoop update globalrewriter` on the clipboard. The updater never runs that command, downloads a binary or installs software.
+
+### Providers, local data and release verification
 
 - Remote credentials are scoped to official HTTPS presets or custom origins. Paths on the same origin share a key. The global `REWRITER_API_KEY` overrides saved credentials for **every remote provider**. Loopback endpoints ignore both sources. A local key entered in Settings is held in memory only for that endpoint and session.
 - The previous shared key can migrate only to the originally selected remote slot. A failed migration stays bound to that slot in `state.json`. Selecting a provider in Settings never transfers the shared key.
@@ -35,6 +52,6 @@ Never post real keys, Authorization headers, private prompts, selected text, mod
 
 ## Local build and separate dictionary assets
 
-The [v1.2.0 reference build](README.md#footprint) was 28,718,051 bytes without dictionary data. One isolated idle run measured a 33.398 MiB private working set, 37.070 MiB of private commit, 75.484 MiB of summed working sets and 0.008122% machine-normalized CPU. These figures vary by environment. Always verify the downloaded artifact against its own release.
+The [v1.3.0 local reference build](README.md#footprint) was 29,100,574 bytes without dictionary data. One isolated idle run measured a 32.301 MiB private working set, 36.031 MiB of private commit, 76.234 MiB of summed working sets and 0.008134% machine-normalized CPU over 8.0039 seconds after an 18-second warmup. These figures vary by environment. Always verify the downloaded artifact against its own release.
 
 The optional `ecdict-v1` packs use [MIT-licensed ECDICT data](https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a). Standard contains 59,137 headwords in 7,054,610 compressed bytes. Full contains 770,611 headwords in 39,196,369 compressed bytes. Check the compressed file against the dictionary release's `SHA256SUMS` before manual import. The application release's EXE attestation does not cover these separate assets.

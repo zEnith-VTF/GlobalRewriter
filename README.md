@@ -2,23 +2,23 @@
 
 # GlobalRewriter
 
-**Translate selected text, look up English words and review rewrites in place on Windows 11.**
+**Translate selections and screenshots, look up English words and review rewrites on Windows 11.**
 
 [English](README.md) · [简体中文](README_ZH.md)
 
 [![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
-[![Portable EXE 28.718 MB](https://img.shields.io/badge/Portable%20EXE-28.718%20MB-1262D6)](#footprint)
-[![Private commit 37.070 MiB](https://img.shields.io/badge/Private%20commit-37.070%20MiB-1262D6)](#footprint)
-[![529 tests](https://img.shields.io/badge/Tests-529%20passed-22863A)](#source)
+[![Portable EXE 29.101 MB](https://img.shields.io/badge/Portable%20EXE-29.101%20MB-1262D6)](#footprint)
+[![Private commit 36.031 MiB](https://img.shields.io/badge/Private%20commit-36.031%20MiB-1262D6)](#footprint)
+[![649 tests](https://img.shields.io/badge/Tests-649%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
   <img src="docs/images/demo.gif" width="864" alt="Look up a word, translate a selection, review a word diff and replace the original text" />
 </p>
 
-[Quick start](#start) · [Data flow](#privacy) · [Verify the EXE](#verify) · [Measurements](#footprint)
+[Quick start](#start) · [Screenshot OCR](#ocr) · [Data flow](#privacy) · [Verify the EXE](#verify) · [Measurements](#footprint)
 
 </div>
 
@@ -29,15 +29,28 @@
 | Streaming translation | Dictionary card |
 | --- | --- |
 | <img src="docs/images/preview_translate.png" alt="Streaming translation" width="100%" /> | <img src="docs/images/preview_dictionary.png" alt="Dictionary card" width="100%" /> |
-| **Word-level diff** | **Model settings** |
-| <img src="docs/images/preview_write_diff.png" alt="Word-level diff" width="100%" /> | <img src="docs/images/preview_settings.png" alt="Model settings" width="100%" /> |
+
+<p align="center">
+  <img src="docs/images/preview_write_diff.png" alt="Word-level diff in the Write tab" width="538" />
+</p>
 
 These [previews use real Qt widgets](scripts/render_previews.py) with fictional text, simulated connections and illustrative timings.
 
 <a id="start"></a>
 ## Quick start
 
-Allow about two minutes for setup once you have a key or a downloaded local model. For a released build, download `GlobalRewriter.exe` and `SHA256SUMS.txt` from the [same release](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest), [verify the file](#verify), then launch it. No Python installation is needed for the EXE. Right-click the tray icon and choose **Settings and models…**.
+### Install
+
+**Portable EXE.** Download `GlobalRewriter.exe` and `SHA256SUMS.txt` from the [same release](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest), [verify the file](#verify), then launch it. No Python installation is needed.
+
+**Scoop.** If you use Scoop, add the project's bucket once and install its published build.
+
+```powershell
+scoop bucket add zenith-vtf https://github.com/zEnith-VTF/scoop-bucket
+scoop install zenith-vtf/globalrewriter
+```
+
+Windows OCR works without a key. To translate or rewrite text, right-click the tray icon, choose **Settings and models…** and configure one of the providers below.
 
 **Check the provider before testing.** Windows Credential Manager stores a separate key for each official preset and each custom origin (scheme, host and port). Leaving the field blank keeps that provider's key. The old shared key can migrate only to the first configured remote provider, and only if its slot is empty. **`REWRITER_API_KEY` overrides saved keys across all remote providers.** Loopback endpoints ignore both cloud credential sources.
 
@@ -61,6 +74,27 @@ Start Ollama. Select **Local Ollama**, check `http://127.0.0.1:11434/v1` and cho
 
 **First check** — Select a sentence in an editor and click the floating icon. Try **Translate**, then **Write → Diff**. Double-click an English word on a supported read-only browser page to open a card.
 
+<a id="ocr"></a>
+## Screenshot OCR in v1.3.0
+
+Press **Ctrl+Alt+Q** or choose **Screenshot OCR** in the tray. Drag across text in an image, scanned PDF or game. You can span monitors with different display scales. Press **Esc** or right-click to cancel the selection.
+
+Windows 11's built-in `Windows.Media.Ocr` reads the crop offline without an API key. The app keeps the image in memory, saves no screenshot file and removes extra spaces between Chinese characters. **Translation or lookup starts immediately.** The recognized text may go to your configured model even when the image stays local.
+
+- **A single English word** opens a dictionary card on an installed ECDICT hit. Star it, then use **Export vocabulary** in the tray to create an Anki TSV.
+- **A sentence** opens in **Translate**. Choose **Write** to revise it or **Copy OCR** to copy the original. Screenshots are read-only.
+- **Languages** depend on installed Windows OCR packs. Chinese editions of Windows 11 typically include Chinese and English. Add Japanese, Korean or another OCR pack in Windows language settings, then select the language in the app.
+- **Vision OCR** lets you retry a poor result with a vision-capable model at your configured endpoint, including local Ollama. If Windows OCR fails, choose **Retry with Vision**. Keep the Windows engine selected and automatic fallback off for manual retries only.
+- **Games** should run in borderless windowed or windowed mode. Exclusive fullscreen DirectX can produce a black capture. The app uses ordinary user-mode desktop capture without process injection.
+
+### Check for updates
+
+Select **Check for updates** in the tray or at the bottom of Settings. The checker makes one credential-free request per check and never polls in the background. If an update is available, open the official GitHub release page or copy `scoop update globalrewriter` to run yourself. The app never downloads or installs an update.
+
+<p align="center">
+  <img src="docs/images/preview_settings.png" alt="Settings with Windows OCR, optional vision fallback, ECDICT and Check for updates" width="700" />
+</p>
+
 ## Daily use
 
 - **Translate** detects Chinese and English automatically or uses a selected target, including custom languages. Results stream into a resizable two-tab popup. Read-only selections support **Copy** and disable **Replace**.
@@ -73,12 +107,13 @@ Start Ollama. Select **Local Ollama**, check `http://127.0.0.1:11434/v1` and cho
 
 | Key | Action |
 | --- | --- |
+| `Ctrl+Alt+Q` | Select a screen region for OCR and translation |
 | `Ctrl+Alt+E` | Replace in place using the current tray mode |
 | `Ctrl+Alt+F` / `Ctrl+Alt+G` | Formal English / Polish English |
 | `Ctrl+Alt+Z` | Undo the last replacement in the original window |
 | `Ctrl+Enter` / `Esc` | Replace an editable selection from the popup / Close |
 
-Hotkeys default to English independently of the Write tab. In `config.toml`, set `output_language = "same"` under `[hotkeys]` to polish in the original language, or use a target such as `"ja"`. Reload configuration from the tray. Set it back to `"en"` to use the original English prompts.
+Rewrite hotkeys default to English independently of the Write tab. In `config.toml`, set `output_language = "same"` under `[hotkeys]` to polish in the original language, or use a target such as `"ja"`. Reload configuration from the tray. Set it back to `"en"` to use the original English prompts.
 
 ```toml
 [ui]
@@ -96,6 +131,9 @@ Both language fields accept `auto`, `zh-CN` or `en`. Edit existing sections in p
 
 | Trigger | Data and destination |
 | --- | --- |
+| Screenshot OCR | A full desktop frame stays in memory during selection. The crop is kept for recognition and retry until dismissal or cancellation. Windows OCR runs locally. Recognized text follows the translation and dictionary rules below. **Copy OCR** uses the normal clipboard. |
+| Vision OCR | A manual retry sends the crop and transcription instructions to your configured model, which may be remote. Selecting the vision engine sends every crop. Opting into automatic fallback sends the crop if Windows OCR fails. |
+| Check for updates | One GET to `https://api.github.com/repos/zEnith-VTF/GlobalRewriter/releases/latest` on demand. The request includes the app version and sends no credentials, screenshots or text. No startup checks or background polling. |
 | Select text | Windows UI Automation reads the selection locally. A clipboard fallback attempts to restore previous formats and exclude temporary writes from history. Explicit **Copy** uses the normal clipboard. |
 | Translate, write, use a rewrite shortcut or double-click for a dictionary lookup | On a cache miss or regeneration, the selected text and prompt go only to your configured LLM `base_url` or local Ollama. Browser double-click can start this automatically. Disable it in the tray if needed. Consider any configured proxy, redirects and downstream provider policies. |
 | Fetch models or test the connection | The selected endpoint receives a model-list request or a short test prompt and applicable credentials. |
@@ -148,7 +186,7 @@ The table summarizes the linked project documentation. **—** means the exact w
 
 | Project | Platform | Bring an API key? | Screenshot OCR | Word diff | Browser double-click + Anki | Plugins | Stack and focus | License |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **GlobalRewriter** | Windows 11 only | Cloud yes, local Ollama no | No | Yes | Yes, TSV import | No | PyQt5 + Win32, single tray EXE | MIT |
+| **GlobalRewriter** | Windows 11 only | Cloud yes, local Ollama no | Windows offline + optional vision | Yes | Yes, TSV import | No | PyQt5 + Win32, single tray EXE | MIT |
 | [STranslate](https://github.com/STranslate/STranslate) | Windows | Depends on service, [local options](https://stranslate.zggsong.com/) | Yes | — | Vocabulary tools, exact pair — | [Yes](https://stranslate.zggsong.com/plugins/) | WPF, multi-service translation | MIT |
 | [WritingTools](https://github.com/theJayTea/WritingTools) | Windows, Linux, macOS | Cloud yes, local optional | — | — | — | — | [Python + PySide6](https://github.com/theJayTea/WritingTools/blob/main/Windows_and_Linux/requirements.txt), Swift on Mac, system-wide writing | GPL-3.0 |
 | [nextai-translator](https://github.com/nextai-translator/nextai-translator) | Windows, macOS, Linux, browser | Yes for documented cloud setup | Screenshot translation | — | Vocabulary book, exact pair — | — | [Tauri + React](https://github.com/nextai-translator/nextai-translator/blob/main/package.json), desktop and browser | [AGPL-3.0](https://github.com/nextai-translator/nextai-translator/blob/main/LICENSE) |
@@ -157,17 +195,17 @@ The table summarizes the linked project documentation. **—** means the exact w
 <a id="footprint"></a>
 ## Architecture and measured footprint
 
-Five direct runtime dependencies support the tray app. PyQt5 builds the interface, httpx streams model responses, keyring accesses Windows Credential Manager, and comtypes and pywin32 connect to Windows. The client uses Win32 input hooks, UI Automation and per-monitor DPI awareness. There is no embedded browser engine.
+PyQt5 builds the interface, httpx streams model responses, keyring accesses Windows Credential Manager, and comtypes and pywin32 connect to Windows. Seven locked WinRT packages expose native OCR and in-memory image decoding. The client uses Win32 input hooks, UI Automation and per-monitor DPI awareness. The EXE includes no embedded browser, Pillow or ONNX Runtime.
 
-One local **v1.2.0** build on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
+One local **v1.3.0** build on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
 
 | Metric | Observed result |
 | --- | --- |
-| Single-file EXE | 28,718,051 bytes = 27.388 MiB = 28.718 MB, rounded |
-| [Private working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 35,020,800 bytes (33.398 MiB) |
-| [Private commit](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 38,871,040 bytes (37.070 MiB) |
-| [Working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64), summed | 79,151,104 bytes (75.484 MiB) |
-| Idle CPU, machine-normalized | 0.008122% observed over 8.016 s after 18 s of settling |
+| Single-file EXE | 29,100,574 bytes = 27.752 MiB = 29.101 MB, rounded |
+| [Private working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 33,869,824 bytes (32.301 MiB) |
+| [Private commit](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,781,504 bytes (36.031 MiB) |
+| [Working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64), summed | 79,937,536 bytes (76.234 MiB) |
+| Idle CPU, machine-normalized | 0.008134% observed over 8.0039 s after 18 s of settling |
 
 The [measurement script](scripts/measure_footprint.ps1) uses an isolated profile under `build/footprint/`. The tray and hooks load with input processing paused, shortcuts unregistered and credential and startup-setting checks skipped. No translations run. The Qt event loop quits normally after 30 seconds. Both the one-file launcher and GUI child are included. The private working set counts only resident private pages. `PrivateMemorySize64` counts private committed bytes, including memory that may be paged out. `WorkingSet64` counts resident pages and may double-count shared pages when summed. Memory is a snapshot at the end of the sample. CPU is the sum of CPU-time deltas divided by elapsed time and logical processor count, multiplied by 100. The two processes used 0.015625 CPU seconds in this sample. Other runs can differ.
 
@@ -192,7 +230,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-If the app is running from the output directory, exit it before rebuilding. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. Version 1.2.0 passed **529 tests** including Windows integration tests.
+If the app is running from the output directory, exit it before rebuilding. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. Version 1.3.0 passed **649 tests** including Windows integration tests.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:
