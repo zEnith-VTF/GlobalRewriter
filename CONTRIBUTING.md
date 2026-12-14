@@ -73,6 +73,10 @@ python scripts/build_ecdict_pack.py build/ecdict.csv --out-dir build/ecdict --pa
 
 Standard selects Oxford, Collins, exam and high-frequency entries (BNC or modern rank up to 60,000), capped at 90,000 headwords. Full keeps all distinct lowercase headwords. The counts depend on the source revision. Both index forms from the full CSV. For a separate dictionary release, attach `ecdict-standard.sqlite.gz`, `ecdict-full.sqlite.gz`, `ecdict-packs.json` and `SHA256SUMS` to the `ecdict-v1` release. For a different host, pass its HTTPS asset directory as `--base-url` and point `[dictionary].pack_manifest_url` at the resulting JSON.
 
+## Packaging and code signing
+
+Use the [packaging guide](docs/PACKAGING.md) to regenerate and validate WinGet and Scoop candidates from published assets. Review the [code signing plan](docs/CODE_SIGNING.md) for SignPath prerequisites and the proposed release checks.
+
 ## Code & Privacy Guidelines
 
 1. **No plaintext secrets**: API keys must only come from `REWRITER_API_KEY` or Windows Credential Manager (`keyring`) — never written to `config.toml` or logs.
