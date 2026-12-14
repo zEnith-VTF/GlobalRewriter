@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from global_rewriter import APP_NAME
 from global_rewriter.i18n import Message
 from global_rewriter.llm_client import LLMError
-from global_rewriter.prompts import MODE_LABELS, build_hotkey_prompt
+from global_rewriter.prompts import MODE_LABELS, build_hotkey_prompt, build_write_prompt
 
 if TYPE_CHECKING:
     from global_rewriter.controller import AppController
@@ -148,7 +148,12 @@ class RewriteFlow:
 
         try:
             base_url, api_key = app._request_credentials()
-            system_prompt = build_hotkey_prompt(mode, app._config.prompts)
+            config = app._config
+            output = config.hotkeys.output_language
+            if output == "en":
+                system_prompt = build_hotkey_prompt(mode, config.prompts)
+            else:
+                system_prompt, _ = build_write_prompt(selected_text, mode, config.prompts, output_language=output)
             rewritten = app._llm.complete_once(
                 system_prompt=system_prompt,
                 user_text=selected_text,

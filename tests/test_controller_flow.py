@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -25,6 +26,11 @@ from global_rewriter.llm_client import LLMClient
 from global_rewriter.secrets_store import mask_api_key
 from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.win32_input import SelectionGestureEvent
+
+
+@pytest.fixture(autouse=True)
+def no_startup_registry(monkeypatch):
+    monkeypatch.setattr("global_rewriter.controller.is_autostart_enabled", lambda: False)
 
 
 @pytest.fixture(scope="module")
@@ -636,5 +642,121 @@ def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path,
         ctrl._popup.copy_requested.connect(copied.append)
         ctrl._popup._on_copy_clicked()
         assert copied == ["This feature takes two days."]
+    finally:
+        ctrl.shutdown()
+
+
+def test_write_language_stream_cache_and_restore(qapp, tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    state = tmp_path / "state.json"
+    path.write_text('[translation]\ntarget_languages = ["auto", "ja", "Latin (classical)"]\n', encoding="utf8")
+    model = MagicMock()
+    calls = []
+
+    def stream(**kwargs):
+        calls.append(kwargs["system_prompt"])
+        result = f"revision {len(calls)}"
+        kwargs["on_chunk"](result)
+        return result
+
+    model.stream_completion.side_effect = stream
+
+    def launch():
+        return AppController(
+            config_path=path, state_path=state, llm_client=model, clipboard=MagicMock(),
+            uia_worker=MagicMock(), start_hooks=False,
+        )
+
+    ctrl = launch()
+    popup = ctrl._popup
+
+    def check_result(number, requests):
+        until = time.monotonic() + 3
+        while popup._is_streaming and time.monotonic() < until:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert not popup._is_streaming and popup._current_output == f"revision {number}"
+        assert len(calls) == requests
+
+    try:
+        ctrl._active_selection = SelectionContext("明天确认", 1, 1, "editor.exe", True, 80, 80)
+        popup.open_for_selection("明天确认", True, 80, 80)
+        popup._tab_write_btn.click()
+        check_result(1, 1)
+        assert "same language" in calls[0]
+        combo = popup._write_lang_combo
+        combo.setCurrentIndex(combo.findData("ja"))
+        check_result(2, 2)
+        assert "Japanese" in calls[1]
+        popup._tone_combo.setCurrentIndex(popup._tone_combo.findData("formal"))
+        check_result(3, 3)
+        assert "professional" in calls[2]
+        popup._custom_instruction_edit.setText("A: B")
+        popup._custom_instruction_edit.returnPressed.emit()
+        check_result(4, 4)
+        assert calls[3].endswith("A: B")
+        combo.setCurrentIndex(combo.findData("same"))
+        check_result(5, 5)
+        combo.setCurrentIndex(combo.findData("ja"))
+        check_result(4, 5)
+        popup._custom_instruction_edit.clear()
+        combo.setCurrentIndex(combo.findData("Latin (classical)"))
+        check_result(6, 6)
+        assert "Latin (classical)" in calls[-1]
+        combo.setCurrentIndex(combo.findData("ja"))
+        check_result(3, 6)
+        combo.setCurrentIndex(combo.findData("Latin (classical)"))
+        check_result(6, 6)
+        data = json.loads(state.read_bytes())
+        assert data["schema_version"] == 2 and data["last_write_lang"] == "Latin (classical)"
+        assert data["last_write_tone"] == "formal" and data["last_target_lang"] == "auto"
+        assert len(ctrl._popup_cache) == 6
+    finally:
+        ctrl.shutdown()
+
+    restored = launch()
+    try:
+        assert restored._popup.current_write_language == "Latin (classical)"
+        assert restored._popup.active_tab == "write" and restored._popup.current_write_tone == "formal"
+        path.write_text('[translation]\ntarget_languages = ["de", "English", "Deutsch"]\n', encoding="utf8")
+        monkeypatch.setattr(restored._hooks, "reload_hotkeys", lambda mapping: [])
+        restored._on_reload_config()
+        assert restored._popup.current_write_language == "same"
+        combo = restored._popup._write_lang_combo
+        assert [combo.itemData(i) for i in range(combo.count())] == ["same", "en", "zh-CN", "de"]
+        assert json.loads(state.read_bytes())["last_write_lang"] == "same"
+        assert len(calls) == 6
+    finally:
+        restored.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["idiomatic", "formal", "polish"])
+@pytest.mark.parametrize("language", [None, "en", "same", "zh-CN", "ja"])
+def test_hotkey_output_language_is_independent(qapp, tmp_path, monkeypatch, mode, language):
+    config = tmp_path / "config.toml"
+    setting = f'output_language = "{language}"' if language else ""
+    config.write_text(
+        f'[hotkeys]\n{setting}\n[prompts]\nidiomatic="my idiomatic"\nformal="my formal"\npolish="my polish"\n',
+        encoding="utf8",
+    )
+    monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
+    monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: -1)
+    monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 42)
+    monkeypatch.setattr("global_rewriter.controller.get_cursor_physical_pos", lambda: (80, 90))
+    clipboard, uia, model = MagicMock(), MagicMock(), MagicMock()
+    clipboard.copy_selection.return_value = ("请看附件", None)
+    uia.is_password_focused.return_value = False
+    model.complete_once.return_value = "edited"
+    ctrl = AppController(config, tmp_path / "state.json", model, clipboard, uia, start_hooks=False)
+    try:
+        ctrl._run_hotkey_rewrite_sync(mode)
+        prompt = model.complete_once.call_args.kwargs["system_prompt"]
+        if language in (None, "en"):
+            assert prompt == f"my {mode}"
+        else:
+            assert {"same": "same language", "zh-CN": "Simplified Chinese", "ja": "Japanese"}[language] in prompt
+            assert {"idiomatic": "idiomatic", "formal": "professional", "polish": "Polish grammar"}[mode] in prompt
+            assert ctrl._tray._mode_actions[mode].text() == tr(f"tone_{mode}")
+        assert clipboard.paste_and_restore.call_args.args[0] == "edited"
     finally:
         ctrl.shutdown()

@@ -69,12 +69,21 @@ idiomatic = "Ctrl+Alt+E"
 formal = "Ctrl+Alt+F"
 polish = "Ctrl+Alt+G"
 undo = "Ctrl+Alt+Z"
+# Independent of the Write tab. Keep "en" for the original English prompts.
+# Use "same" to keep the input language, or a target such as "zh-CN", "ja" or "French".
+output_language = "en"
 
 [translation]
 # Built-in language IDs are localized in the popup. You can also add custom language names.
 target_languages = ["auto", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es"]
 
 [prompts]
+# The Write tab defaults to "same". Both templates accept {tone_instruction}.
+# Explicit non-English targets also accept {target_lang}. Missing slots are appended.
+write_same_language = """Revise the text in the same language as the input. Do not translate it. For mixed-language text, keep each passage in its original language. {tone_instruction} Preserve meaning, technical terms, code, proper names, URLs, @mentions, emoji and line breaks. Output only the revised text, without explanations, prefixes or surrounding quotes."""
+
+write_target = """Write naturally in {target_lang}. Translate only if needed. {tone_instruction} Preserve meaning, technical terms, code, proper names, URLs, @mentions, emoji and line breaks. Output only the revised text, without explanations, prefixes or surrounding quotes."""
+
 # Default shortcut and Natural tone when converting Chinese to English.
 idiomatic = """You are a native English writer. Rewrite the user's text (usually Chinese, sometimes mixed with English) into natural, idiomatic English that a fluent native speaker would actually write. Do not translate word for word; restructure sentences when needed. Keep the original meaning, tone and level of formality. Keep technical terms, code, names, URLs, @mentions, emoji and line breaks unchanged. Output only the rewritten English text, with no quotes, explanations or prefixes."""
 

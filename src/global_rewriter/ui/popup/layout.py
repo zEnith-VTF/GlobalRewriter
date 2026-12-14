@@ -85,7 +85,10 @@ def add_header(window: PopupWindow, root_layout: QVBoxLayout) -> None:
     window._close_btn.setCursor(Qt.PointingHandCursor)
     window._close_btn.clicked.connect(window.close_popup)
 
+    window._write_hint_badge = QLabel("", window._header)
+    window._write_hint_badge.setObjectName("DirectionHint")
     header_layout.addWidget(tab_box)
+    header_layout.addWidget(window._write_hint_badge)
     header_layout.addStretch(1)
     header_layout.addWidget(window._settings_btn)
     header_layout.addWidget(window._close_btn)
@@ -98,11 +101,11 @@ def add_options(
     target_languages: tuple[str, ...],
     initial_target_lang: str,
     initial_tone: str,
+    initial_write_lang: str,
 ) -> None:
-    # --- Row 2: Clean single dropdown + quiet direction/mode hint ---
-    toolbar_layout = QHBoxLayout()
+    # Translation direction or Write tone and output language.
+    toolbar_layout = window._options_layout = QHBoxLayout()
     toolbar_layout.setContentsMargins(0, 0, 0, 0)
-    toolbar_layout.setSpacing(10)
 
     window._target_lang_combo = _ChevronComboBox(window)
     window._target_lang_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
@@ -120,8 +123,10 @@ def add_options(
     window.set_write_tone(initial_tone, trigger=False)
     window._tone_combo.currentIndexChanged.connect(window._on_option_changed)
 
-    window._write_hint_badge = QLabel("", window)
-    window._write_hint_badge.setObjectName("DirectionHint")
+    window._write_lang_combo = _ChevronComboBox(window)
+    window._write_lang_combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
+    window._populate_write_languages(target_languages, initial_write_lang)
+    window._write_lang_combo.currentIndexChanged.connect(window._on_option_changed)
 
     # Dictionary-only micro controls (pronunciation + favorite star)
     window._speaker_icon = _make_vector_icon(_draw_speaker_icon, 14, "#CFD3DA")
@@ -171,7 +176,7 @@ def add_options(
     toolbar_layout.addWidget(window._target_lang_combo)
     toolbar_layout.addWidget(window._direction_badge)
     toolbar_layout.addWidget(window._tone_combo)
-    toolbar_layout.addWidget(window._write_hint_badge)
+    toolbar_layout.addWidget(window._write_lang_combo)
     toolbar_layout.addStretch(1)
     toolbar_layout.addWidget(window._us_audio_btn)
     toolbar_layout.addWidget(window._uk_audio_btn)

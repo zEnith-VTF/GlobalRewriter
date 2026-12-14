@@ -11,7 +11,7 @@
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
 [![Portable EXE 27.773 MB](https://img.shields.io/badge/Portable%20EXE-27.773%20MB-1262D6)](#footprint)
 [![Private commit 36.234 MiB](https://img.shields.io/badge/Private%20commit-36.234%20MiB-1262D6)](#footprint)
-[![426 tests](https://img.shields.io/badge/Tests-426%20passed-22863A)](#source)
+[![529 tests](https://img.shields.io/badge/Tests-529%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
@@ -64,7 +64,7 @@ ollama pull qwen2.5:7b
 ## 日常使用
 
 - **翻译**可自动判断中英互译方向，也可以指定目标语言或自定义语言。结果流式显示在可调大小的双页签弹窗中。只读选区可复制，替换按钮禁用。
-- **写作**可把中文改写成英文，或润色英文。可以选择地道、正式、随意、只修语法，也可以输入临时指令后按回车。**对比**逐词标出改动，复制和替换只输出干净文本。
+- **写作**默认使用**同语言润色**，保留原文语言。选择**英语**可沿用中译英改写或英文润色，也可选**简体中文**或 `[translation].target_languages` 中的其他语言。写作与翻译分别记住语言选择。可以选择地道、正式、随意、只修语法，也可以输入临时指令后按回车。**对比**逐词标出改动，复制和替换只输出干净文本。
 - **词典**在支持的浏览器页面双击单个英文单词时触发，目标语言须为自动或与释义语言一致。*ran* 和 *running* 等词形共用原型 *run* 的缓存释义和收藏状态。点星标即可收藏。旧单词本会在下次变更时升级并保留原始记录。
 - 托盘的**导出单词本**支持 Markdown、UTF-8 CSV 或 [Anki TSV](https://docs.ankiweb.net/manual/importing/text-files#file-headers)。在 Anki 2.1.54 或更高版本中导入时，将前五列依次映射到单词、音标、词性、释义和例句字段。文件头已将第六列指定为标签。
 - 设置中的**离线词库 (ECDICT)** 支持在词库发布后下载精简高频档或完整词典档，也可导入兼容的 `.sqlite` 或 `.sqlite.gz`。安装位置为 `%LOCALAPPDATA%\GlobalRewriter\dicts\ecdict.sqlite`。本地命中无需密钥。点**AI 详解**会向当前模型请求例句、搭配和辨析。未命中仍走原有缓存和模型流程。参见[词库构建说明](CONTRIBUTING.md#building-optional-ecdict-packs)。
@@ -77,6 +77,8 @@ ollama pull qwen2.5:7b
 | `Ctrl+Alt+F` / `Ctrl+Alt+G` | 正式英文 / 润色英文 |
 | `Ctrl+Alt+Z` | 在原窗口撤销上一次替换 |
 | `Ctrl+Enter` / `Esc` | 在弹窗中替换可编辑选区 / 关闭弹窗 |
+
+快捷键默认输出英语，独立于写作页签。在 `config.toml` 的 `[hotkeys]` 下设置 `output_language = "same"` 可按原文语言润色，也可用 `"ja"` 等目标语言。保存后从托盘重载配置。改回 `"en"` 即可使用原来的英文提示词。
 
 ```toml
 [ui]

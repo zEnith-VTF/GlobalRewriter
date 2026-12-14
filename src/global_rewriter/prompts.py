@@ -11,10 +11,18 @@ from global_rewriter.language import (
     is_chinese_or_mixed,
     is_single_english_word,
     resolve_translation_direction,
+    write_language_id,
 )
 
 MODE_LABELS = {key: f"mode_{key}" for key in ("idiomatic", "formal", "polish")}
 WRITE_TONES = ("idiomatic", "formal", "casual", "grammar")
+_TONE_INSTRUCTIONS = {
+    "idiomatic": "Use natural, idiomatic phrasing and retain the original register.",
+    "formal": "Use a clear, formal and professional tone suitable for work correspondence.",
+    "casual": "Use a relaxed, casual tone that sounds conversational without adding slang.",
+    "grammar": "Correct grammar, spelling and punctuation only. Make the fewest edits needed in the output language.",
+    "polish": "Polish grammar and awkward phrasing while preserving the author's voice and style.",
+}
 
 MODE_TO_WRITE_TONE: dict[str, str] = {
     "idiomatic": "idiomatic",
@@ -65,19 +73,39 @@ def build_write_prompt(
     tone: str,
     prompts: PromptsConfig,
     custom_instruction: str = "",
+    output_language: str = "en",
 ) -> tuple[str, str]:
     """Return (system_prompt, mode_hint) for the Write tab, supporting custom instructions."""
-    zh = is_chinese_or_mixed(text)
-    mode_hint = Message("rewrite" if zh else "polish")
-
-    if tone == "formal":
-        base_prompt = prompts.formal if zh else prompts.formal_en
-    elif tone == "casual":
-        base_prompt = prompts.casual
-    elif tone == "grammar":
-        base_prompt = prompts.grammar_zh if zh else prompts.grammar_en
+    language = write_language_id(output_language, fallback="en")
+    if language == "en":
+        # Preserve the original templates verbatim, including user overrides.
+        zh = is_chinese_or_mixed(text)
+        mode_hint = Message("rewrite" if zh else "polish")
+        if tone == "formal":
+            base_prompt = prompts.formal if zh else prompts.formal_en
+        elif tone == "casual":
+            base_prompt = prompts.casual
+        elif tone == "grammar":
+            base_prompt = prompts.grammar_zh if zh else prompts.grammar_en
+        else:
+            base_prompt = prompts.idiomatic if zh else prompts.polish
     else:
-        base_prompt = prompts.idiomatic if zh else prompts.polish
+        instruction = _TONE_INSTRUCTIONS.get(tone, _TONE_INSTRUCTIONS["idiomatic"])
+        if language == "same":
+            mode_hint = Message("write_same")
+            base_prompt = prompts.write_same_language
+        else:
+            mode_hint = Message("write_target")
+            base_prompt = prompts.write_target
+            if "{target_lang}" not in base_prompt:
+                base_prompt += "\nOutput language: {target_lang}."
+        if "{tone_instruction}" not in base_prompt:
+            base_prompt += "\n{tone_instruction}"
+        # Substitute only the two known slots. Leave unrelated braces in custom templates intact.
+        base_prompt = base_prompt.replace("{tone_instruction}", instruction)
+        if language != "same":
+            target = STRINGS["en"][language] if language in TARGET_IDS else language
+            base_prompt = base_prompt.replace("{target_lang}", target)
 
     extra = (custom_instruction or "").strip()
     if extra:

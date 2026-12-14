@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
 from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
 from global_rewriter import APP_NAME
 from global_rewriter.config import ApiConfig
+from global_rewriter.language import write_language_label
 from global_rewriter.prompts import MODE_LABELS
 from global_rewriter.secrets_store import (
     ENV_VAR_NAME,
@@ -270,8 +271,10 @@ class TrayManager(QObject):
         autostart_enabled: bool,
         double_click_translate: bool = True,
         show_tray: bool = True,
+        hotkey_language: str = "en",
     ) -> None:
         super().__init__()
+        self._hotkey_language = hotkey_language
         self._icons = {
             "idle": build_tray_icon("idle"),
             "busy": build_tray_icon("busy"),
@@ -389,15 +392,21 @@ class TrayManager(QObject):
         else:
             logging.getLogger(__name__).info("Tray initialized visible=%s", self._tray.isVisible())
 
+    def set_hotkey_language(self, language: str) -> None:
+        self._hotkey_language = language
+        self.retranslate()
+
     def retranslate(self) -> None:
         self._language_menu.setTitle(tr("language"))
         for code, action in self._language_actions.items():
             # Keep each language recognizable even in the other locale.
             action.setText(tr("system") if code == "auto" else STRINGS[code][code])
             action.setChecked(code == language_events.preference)
-        self._mode_menu.setTitle(tr("mode"))
+        english = self._hotkey_language == "en"
+        target = write_language_label(self._hotkey_language).replace("&", "&&")
+        self._mode_menu.setTitle(tr("mode") if english else f"{tr('mode')} · {target}")
         for mode, action in self._mode_actions.items():
-            action.setText(tr(MODE_LABELS[mode]))
+            action.setText(tr(MODE_LABELS[mode] if english else f"tone_{mode}"))
         self._floating_action.setText(tr("float"))
         self._alt_only_action.setText(tr("alt"))
         self._dbl_translate_action.setText(tr("double"))

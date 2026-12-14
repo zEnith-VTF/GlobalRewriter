@@ -88,7 +88,9 @@ class AppController(QObject):
 
         self._config, startup_warnings = load_config(self._config_path)
         set_language(self._config.ui.ui_language)
-        self._state: UiState = load_state(self._state_path, warnings=startup_warnings)
+        self._state: UiState = load_state(
+            self._state_path, warnings=startup_warnings, target_languages=self._config.translation.target_languages
+        )
 
         self._local_credential: tuple[str, str] | None = None
         self._llm = llm_client or LLMClient(self._config.api)
@@ -141,6 +143,7 @@ class AppController(QObject):
             autostart_enabled=False if measure_footprint else is_autostart_enabled(),
             double_click_translate=self.double_click_auto_translate,
             show_tray=show_tray,
+            hotkey_language=self._config.hotkeys.output_language,
         )
         self._tray.language_requested.connect(self._on_language_requested)
         self._tray.set_vocab_count(self._dict_store.favorite_count())
@@ -331,7 +334,7 @@ class AppController(QObject):
         self._popup_flow.stream_chunk(self, req_id, chunk)
 
     def _on_stream_done_main(
-        self, req_id: int, full_text: str, elapsed_s: float, cache_key: tuple[str, str]
+        self, req_id: int, full_text: str, elapsed_s: float, cache_key: tuple[str, ...]
     ) -> None:
         self._popup_flow.stream_done(self, req_id, full_text, elapsed_s, cache_key)
 
@@ -530,6 +533,16 @@ class AppController(QObject):
         self._migrate_configured_key()
         self._floating_icon.set_auto_hide_ms(new_cfg.floating_icon.auto_hide_ms)
         self._popup.update_target_languages(new_cfg.translation.target_languages)
+        self._tray.set_hotkey_language(new_cfg.hotkeys.output_language)
+        if self._state.last_write_lang != self._popup.current_write_language:
+            self._state.last_write_lang = self._popup.current_write_language
+            save_state(self._state, self._state_path)
+            # A removed target falls back to Match source. Never display the old language
+            # under the new selection, or send another request just because settings changed.
+            if self._popup.isVisible() and self._popup.active_tab == "write":
+                self._cancel_popup_stream()
+                self._popup.set_context_badges(write_hint=Message("write_same"))
+                self._popup.show_cached_result("")
         self._hooks.selection_enabled = self._selection_hook_needed
         conflicts = [] if self._diagnostic_mode else self._hooks.reload_hotkeys(self._hotkey_map())
 

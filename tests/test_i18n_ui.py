@@ -307,6 +307,100 @@ def test_dictionary_inflections_share_one_model_request(ctrl, app):
     assert ctrl._dict_store.get_cached("run") == "run\nv. 跑步"
 
 
+@pytest.mark.parametrize("language", ["en", "zh-CN"])
+def test_write_toolbar_fits_default_width_with_all_languages(app, language):
+    from global_rewriter.config import DEFAULT_TARGET_LANGUAGES
+    from global_rewriter.ui.popup import PopupWindow
+
+    i18n.set_language(language)
+    popup = PopupWindow(
+        (*DEFAULT_TARGET_LANGUAGES, "日本語", "Latin (classical)"), initial_tab="write",
+        initial_width=420, initial_height=300,
+    )
+    popup.show()
+    try:
+        combo = popup._write_lang_combo
+        assert combo.accessibleName() == combo.toolTip() == i18n.tr("output_language")
+        assert combo.isVisible() and not popup._target_lang_combo.isVisible()
+        assert [combo.itemData(i) for i in range(combo.count())] == [
+            "same", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es", "Latin (classical)",
+        ]
+        for i in range(combo.count()):
+            combo.setCurrentIndex(i)
+            for tone in range(popup._tone_combo.count()):
+                popup._tone_combo.setCurrentIndex(tone)
+                hint = "write_same" if not i else "rewrite" if i == 1 else "write_target"
+                popup.set_context_badges(write_hint=i18n.Message("custom" if tone == 1 else hint))
+                settle(app)
+                check_widths(popup)
+                assert popup._tone_combo.geometry().right() < combo.geometry().left()
+                assert combo.geometry().right() < popup._diff_btn.geometry().left()
+                assert popup.width() <= 430 and popup.minimumWidth() <= 430
+                assert popup.height() <= 320
+        popup.set_active_tab("translate")
+        assert not combo.isVisible() and not popup._write_hint_badge.isVisible()
+    finally:
+        popup.close()
+
+
+def test_write_language_switch_translates_labels_without_resending(ctrl, app):
+    popup = ctrl._popup
+    ctrl._llm.stream_completion.return_value = "Edited."
+    popup._tab_write_btn.click()
+    wait_until(app, lambda: not popup._is_streaming)
+    combo = popup._write_lang_combo
+    assert combo.currentText() == "同语言润色"
+    i18n.set_language("en")
+    settle(app)
+    assert combo.currentText() == "Match source" and popup._write_hint_badge.text() == i18n.tr("write_same")
+    assert popup.current_write_language == "same"
+    ctrl._llm.stream_completion.assert_called_once()
+    combo.setCurrentIndex(combo.findData("zh-CN"))
+    wait_until(app, lambda: not popup._is_streaming)
+    assert combo.currentText() == "Simplified Chinese" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    i18n.set_language("zh-CN")
+    settle(app)
+    assert combo.currentText() == "简体中文" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    assert popup._current_output == "Edited." and ctrl._llm.stream_completion.call_count == 2
+    assert popup.current_target_language == "auto" and popup.current_write_language == "zh-CN"
+    check_widths(popup)
+
+
+def test_reload_removing_selected_language_discards_pending_write(ctrl, app, monkeypatch):
+    popup = ctrl._popup
+    pending = threading.Event()
+    completed = threading.Event()
+
+    def delayed(**kwargs):
+        kwargs["on_chunk"]("partial")
+        pending.wait(timeout=3)
+        completed.set()
+        return "late"
+
+    ctrl._llm.stream_completion.side_effect = delayed
+    popup.set_active_tab("write")
+    combo = popup._write_lang_combo
+    combo.setCurrentIndex(combo.findData("Latin (classical)"))
+    wait_until(app, lambda: popup._current_output == "partial")
+    cancel, seq = ctrl._stream_cancel_event, ctrl._popup_req_id
+    monkeypatch.setattr(ctrl._hooks, "reload_hotkeys", lambda mapping: [])
+    try:
+        ctrl._config_path.write_text(
+            '[hotkeys]\noutput_language="ja"\n[translation]\ntarget_languages=["auto","ja"]\n', encoding="utf8"
+        )
+        ctrl._on_reload_config()
+        assert cancel.is_set() and ctrl._popup_req_id > seq
+        assert combo.currentData() == "same" and not popup._is_streaming
+        assert i18n.tr("ja") in ctrl._tray._mode_menu.title()
+        assert not popup._current_output and not popup._copy_btn.isEnabled()
+    finally:
+        pending.set()
+    wait_until(app, completed.is_set)
+    settle(app)
+    assert not popup._current_output and not ctrl._popup_cache
+    ctrl._llm.stream_completion.assert_called_once()
+
+
 def test_modal_save_then_pinned_dictionary_cache_on_tray_switch(ctrl, app, monkeypatch):
     class HiddenSettings(SettingsDialog):
         def exec_(self):

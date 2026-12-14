@@ -138,7 +138,7 @@ def badge_preview(icon, zh):
 
 
 def popup(source, *, writable=True, tab="translate", height=306):
-    view = PopupWindow(DEFAULT_TARGET_LANGUAGES, initial_tab=tab, initial_tone="formal",
+    view = PopupWindow(DEFAULT_TARGET_LANGUAGES, initial_tab=tab, initial_tone="formal", initial_write_lang="en",
                        initial_width=538, initial_height=height)
     view.setAttribute(Qt.WA_DontShowOnScreen)
     # Feed only synthetic selection state. Do not move or activate a desktop window.

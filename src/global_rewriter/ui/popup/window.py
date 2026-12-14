@@ -11,7 +11,9 @@ from PyQt5.QtGui import QKeySequence
 from PyQt5.QtWidgets import QShortcut, QVBoxLayout, QWidget
 
 from global_rewriter.i18n import Message, language_events, render, tr
-from global_rewriter.language import target_id, target_label
+from global_rewriter.language import (
+    target_id, target_label, write_language_id, write_language_label, write_language_options,
+)
 from global_rewriter.prompts import WRITE_TONES
 from global_rewriter.win32_dpi import (
     apply_win11_dark_rounded,
@@ -51,6 +53,7 @@ class PopupWindow(QWidget):
         initial_tone: str = "idiomatic",
         initial_width: int = 430,
         initial_height: int = 320,
+        initial_write_lang: str = "same",
     ) -> None:
         super().__init__(None)
         self._active_tab = initial_tab if initial_tab in ("translate", "write") else "translate"
@@ -63,7 +66,7 @@ class PopupWindow(QWidget):
         self._is_favorite = False
         self._source_text = ""
         self._direction = ("zh", "en")
-        self._write_hint = Message("rewrite")
+        self._write_hint = Message("write_same" if initial_write_lang == "same" else "write_target")
         self._status_text = ""
         self._error_text = ""
         self._current_output = ""
@@ -83,7 +86,7 @@ class PopupWindow(QWidget):
         self.setStyleSheet(POPUP_DARK_STYLESHEET)
         self.setMouseTracking(True)
 
-        self._build_ui(target_languages, initial_target_lang, initial_tone)
+        self._build_ui(target_languages, initial_target_lang, initial_tone, initial_write_lang)
         self._setup_shortcuts()
 
         self._copy_feedback_timer = QTimer(self)
@@ -100,13 +103,14 @@ class PopupWindow(QWidget):
         target_languages: tuple[str, ...],
         initial_target_lang: str,
         initial_tone: str,
+        initial_write_lang: str,
     ) -> None:
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(14, 12, 14, 12)
         root_layout.setSpacing(10)
 
         add_header(self, root_layout)
-        add_options(self, root_layout, target_languages, initial_target_lang, initial_tone)
+        add_options(self, root_layout, target_languages, initial_target_lang, initial_tone, initial_write_lang)
         add_output(self, root_layout)
         add_footer(self, root_layout)
 
@@ -155,9 +159,18 @@ class PopupWindow(QWidget):
         finally:
             self._suppress_option_events = False
 
+    def _populate_write_languages(self, languages: tuple[str, ...], selected: str) -> None:
+        combo = self._write_lang_combo
+        with QSignalBlocker(combo):
+            combo.clear()
+            for code in write_language_options(languages):
+                combo.addItem(write_language_label(code), code)
+            combo.setCurrentIndex(max(0, combo.findData(write_language_id(selected))))
+
     def update_target_languages(self, languages: tuple[str, ...]) -> None:
-        current = self.current_target_language
-        self._populate_target_languages(languages, current)
+        self._populate_target_languages(languages, self.current_target_language)
+        self._populate_write_languages(languages, self.current_write_language)
+        self._fit_controls()
 
     @property
     def active_tab(self) -> str:
@@ -166,6 +179,10 @@ class PopupWindow(QWidget):
     @property
     def current_target_language(self) -> str:
         return str(self._target_lang_combo.currentData() or "auto")
+
+    @property
+    def current_write_language(self) -> str:
+        return str(self._write_lang_combo.currentData() or "same")
 
     @property
     def current_write_tone(self) -> str:
@@ -218,9 +235,11 @@ class PopupWindow(QWidget):
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
+        self._options_layout.setSpacing(10 if is_tr else 7)
         self._target_lang_combo.setVisible(is_tr)
         self._direction_badge.setVisible(is_tr)
         self._tone_combo.setVisible(not is_tr)
+        self._write_lang_combo.setVisible(not is_tr)
         self._write_hint_badge.setVisible(not is_tr)
         self._diff_btn.setVisible(not is_tr)
         self._custom_instruction_edit.setVisible(not is_tr)
@@ -324,13 +343,15 @@ class PopupWindow(QWidget):
 
     def _fit_controls(self) -> None:
         # Reserve space for localized text as well as the custom combo chevrons.
-        for combo in (self._target_lang_combo, self._tone_combo):
+        for combo in (self._target_lang_combo, self._tone_combo, self._write_lang_combo):
             metrics = combo.fontMetrics()
             longest = max(
                 (metrics.horizontalAdvance(combo.itemText(i)) for i in range(combo.count())),
                 default=0,
             )
-            combo.setMinimumWidth(max(122, min(260, longest + 48)))
+            # The two Write selectors share the row. Their QSS frame and chevron consume 40 px.
+            padding = 48 if combo is self._target_lang_combo else 42
+            combo.setMinimumWidth(max(122, min(260, longest + padding)))
         self.layout().invalidate()
         self.layout().activate()
         self.setMinimumWidth(max(360, self.layout().minimumSize().width()))
@@ -415,16 +436,23 @@ class PopupWindow(QWidget):
         self._us_audio_btn.setToolTip(tr("us_tip"))
         self._uk_audio_btn.setToolTip(tr("uk_tip"))
         self._diff_btn.setToolTip(tr("diff_tip"))
+        self._tone_combo.setToolTip(tr("tone"))
+        self._tone_combo.setAccessibleName(tr("tone"))
+        self._write_lang_combo.setAccessibleName(tr("output_language"))
+        self._write_lang_combo.setToolTip(tr("output_language"))
         self._custom_instruction_edit.setPlaceholderText(tr("instruction"))
         self._error_key_btn.setText(tr("settings" if self._offline_card else "set_key"))
         self._deep_dive_btn.setText(tr("dict_ai"))
         self._deep_dive_btn.setToolTip(tr("dict_ai_tip"))
         self._error_label.setText(render(self._error_text))
         self._status_label.setText(render(self._status_text))
-        with QSignalBlocker(self._target_lang_combo), QSignalBlocker(self._tone_combo):
-            for i in range(self._target_lang_combo.count()):
-                code = self._target_lang_combo.itemData(i)
-                self._target_lang_combo.setItemText(i, target_label(code))
+        for combo, label in (
+            (self._target_lang_combo, target_label), (self._write_lang_combo, write_language_label)
+        ):
+            with QSignalBlocker(combo):
+                for i in range(combo.count()):
+                    combo.setItemText(i, label(combo.itemData(i)))
+        with QSignalBlocker(self._tone_combo):
             for i, tone in enumerate(WRITE_TONES):
                 self._tone_combo.setItemText(i, tr(f"tone_{tone}"))
         self.set_context_badges()

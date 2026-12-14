@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from global_rewriter.i18n import LANGUAGES, STRINGS, resolve_language, tr
-from global_rewriter.language import TARGET_IDS, target_id
+from global_rewriter.language import TARGET_IDS, target_id, write_language_id, write_language_options
 from global_rewriter.logging_setup import register_secret
 from global_rewriter.migrations import (
     CURRENT_CONFIG_SCHEMA_VERSION,
@@ -106,6 +106,19 @@ DEFAULT_WORD_LOOKUP_PROMPT = (
     "    <concise Chinese translation of the example>"
 )
 
+_WRITE_RULES = (
+    "Preserve meaning, technical terms, code, proper names, URLs, @mentions, emoji and line breaks. "
+    "Output only the revised text, without explanations, prefixes or surrounding quotes."
+)
+DEFAULT_WRITE_SAME_LANGUAGE_PROMPT = (
+    "Revise the text in the same language as the input. Do not translate it. "
+    "For mixed-language text, keep each passage in its original language. {tone_instruction} "
+    + _WRITE_RULES
+)
+DEFAULT_WRITE_TARGET_PROMPT = (
+    "Write naturally in {target_lang}. Translate only if needed. {tone_instruction} " + _WRITE_RULES
+)
+
 DEFAULT_WORD_LOOKUP_EN_PROMPT = (
     "You are a concise English dictionary. For the user's English word, write only in English, "
     "using plain text without Markdown stars or code fences. Give UK and US IPA, up to three common "
@@ -179,6 +192,7 @@ class HotkeyConfig:
     formal: str = "Ctrl+Alt+F"
     polish: str = "Ctrl+Alt+G"
     undo: str = "Ctrl+Alt+Z"
+    output_language: str = "en"
 
 
 @dataclass(frozen=True)
@@ -210,6 +224,8 @@ class PromptsConfig:
     translate: str = DEFAULT_TRANSLATE_PROMPT
     word_lookup: str = DEFAULT_WORD_LOOKUP_PROMPT
     word_lookup_en: str = DEFAULT_WORD_LOOKUP_EN_PROMPT
+    write_same_language: str = DEFAULT_WRITE_SAME_LANGUAGE_PROMPT
+    write_target: str = DEFAULT_WRITE_TARGET_PROMPT
 
 
 @dataclass(frozen=True)
@@ -240,6 +256,7 @@ class UiState:
     popup_height: int = 300
     schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
     legacy_key_slot: str = ""  # First configured remote slot or "done". Never the credential.
+    last_write_lang: str = "same"
 
 
 def get_app_data_dir() -> Path:
@@ -304,7 +321,8 @@ def _render_fallback_toml() -> str:
         'idiomatic = "Ctrl+Alt+E"\n'
         'formal = "Ctrl+Alt+F"\n'
         'polish = "Ctrl+Alt+G"\n'
-        'undo = "Ctrl+Alt+Z"\n\n'
+        'undo = "Ctrl+Alt+Z"\n'
+        'output_language = "en"\n\n'
         "[translation]\n"
         f"target_languages = [{langs}]\n\n"
         "[prompts]\n"
@@ -315,6 +333,8 @@ def _render_fallback_toml() -> str:
         f'formal_en = """{DEFAULT_FORMAL_EN_PROMPT}"""\n'
         f'grammar_en = """{DEFAULT_GRAMMAR_EN_PROMPT}"""\n'
         f'grammar_zh = """{DEFAULT_GRAMMAR_ZH_PROMPT}"""\n'
+        f'write_same_language = """{DEFAULT_WRITE_SAME_LANGUAGE_PROMPT}"""\n'
+        f'write_target = """{DEFAULT_WRITE_TARGET_PROMPT}"""\n'
         f'translate = """{DEFAULT_TRANSLATE_PROMPT}"""\n'
         f'word_lookup = """{DEFAULT_WORD_LOOKUP_PROMPT}"""\n'
         f'word_lookup_en = """{DEFAULT_WORD_LOOKUP_EN_PROMPT}"""\n'
@@ -458,6 +478,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         formal=_as_str(hk_raw.get("formal"), HotkeyConfig.formal),
         polish=_as_str(hk_raw.get("polish"), HotkeyConfig.polish),
         undo=_as_str(hk_raw.get("undo"), HotkeyConfig.undo),
+        output_language=write_language_id(hk_raw.get("output_language"), fallback="en"),
     )
 
     tr_raw = (
@@ -484,6 +505,8 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         translate=_as_str(pr_raw.get("translate"), DEFAULT_TRANSLATE_PROMPT),
         word_lookup=_as_str(pr_raw.get("word_lookup"), DEFAULT_WORD_LOOKUP_PROMPT),
         word_lookup_en=_as_str(pr_raw.get("word_lookup_en"), DEFAULT_WORD_LOOKUP_EN_PROMPT),
+        write_same_language=_as_str(pr_raw.get("write_same_language"), DEFAULT_WRITE_SAME_LANGUAGE_PROMPT),
+        write_target=_as_str(pr_raw.get("write_target"), DEFAULT_WRITE_TARGET_PROMPT),
     )
 
     dictionary = data.get("dictionary") if isinstance(data.get("dictionary"), dict) else {}
@@ -677,7 +700,10 @@ def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str
     return target
 
 
-def load_state(state_path: Path | None = None, *, warnings: list[str] | None = None) -> UiState:
+def load_state(
+    state_path: Path | None = None, *, warnings: list[str] | None = None,
+    target_languages: tuple[str, ...] = DEFAULT_TARGET_LANGUAGES,
+) -> UiState:
     """Load persisted UI/tray state from state.json."""
     target = state_path or get_state_path()
     if not target.is_file():
@@ -696,6 +722,9 @@ def load_state(state_path: Path | None = None, *, warnings: list[str] | None = N
             state.last_target_lang = target_id(raw["last_target_lang"]).strip()
         if raw.get("last_write_tone") in {"idiomatic", "formal", "casual", "grammar"}:
             state.last_write_tone = raw["last_write_tone"]
+        write_lang = write_language_id(raw.get("last_write_lang"))
+        if write_lang in write_language_options(target_languages):
+            state.last_write_lang = write_lang
         if raw.get("active_mode") in {"idiomatic", "formal", "polish"}:
             state.active_mode = raw["active_mode"]
         if isinstance(raw.get("floating_enabled"), bool):
@@ -732,6 +761,7 @@ def save_state(state: UiState, state_path: Path | None = None) -> bool:
         data.update(asdict(state))
         data["schema_version"] = CURRENT_CONFIG_SCHEMA_VERSION
         data["last_target_lang"] = target_id(state.last_target_lang)
+        data["last_write_lang"] = write_language_id(state.last_write_lang)
         atomic_write(target, state_bytes(data), expected=raw, create_only=raw is None)
         return True
     except UnsupportedSchema as exc:

@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-from global_rewriter.i18n import tr
-from global_rewriter.config import PromptsConfig
+import json
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from global_rewriter.i18n import Message, tr
+from global_rewriter.config import PromptsConfig, _render_fallback_toml, load_config, load_state, save_state
 from global_rewriter.controller import resolve_hotkey_mode
 from global_rewriter.language import (
     AUTO_TARGET_OPTION,
     is_chinese_or_mixed,
     is_single_english_word,
     resolve_translation_direction,
+    write_language_options,
 )
 from global_rewriter.prompts import (
     build_hotkey_prompt,
@@ -133,3 +140,92 @@ def test_write_prompt_custom_instruction() -> None:
     )
     assert plain_prompt == prompts.formal_en
     assert plain_hint == tr("polish")
+
+
+TONES = [("idiomatic", "idiomatic"), ("formal", "professional"), ("casual", "casual"), ("grammar", "fewest edits")]
+
+
+@pytest.mark.parametrize("tone,marker", TONES)
+@pytest.mark.parametrize("text", [
+    "明天再看一下。", "He go home.", "見直してください。", "Morgen prüfe ich es.",
+    "Mira esto mañana.", "Vérifiez demain.", "확인해 주세요.", "请 review 这个 PR\n@lee 🙂",
+])
+def test_same_language_never_forces_translation(text, tone, marker):
+    prompt, hint = build_write_prompt(text, tone, PromptsConfig(), output_language="same")
+    assert "same language as the input" in prompt and "Do not translate" in prompt
+    assert "mixed-language" in prompt and "English" not in prompt
+    assert marker in prompt and "{tone_instruction}" not in prompt
+    assert all(value in prompt for value in (
+        "technical terms", "code", "proper names", "URLs", "@mentions", "emoji", "line breaks",
+        "only the revised text", "explanations", "quotes",
+    ))
+    assert isinstance(hint, Message) and hint.key == "write_same"
+
+
+@pytest.mark.parametrize("tone,marker", TONES)
+@pytest.mark.parametrize("language,target", [
+    ("zh-CN", "Simplified Chinese"), ("zh-TW", "Traditional Chinese"), ("ja", "Japanese"),
+    ("ko", "Korean"), ("fr", "French"), ("de", "German"), ("es", "Spanish"),
+    ("Latin (classical)", "Latin (classical)"),
+])
+def test_write_target_language_and_tone(language, target, tone, marker):
+    prompt, hint = build_write_prompt("请确认", tone, PromptsConfig(), output_language=language)
+    assert target in prompt and marker in prompt
+    assert "{" not in prompt and "English" not in prompt
+    assert isinstance(hint, Message) and hint.key == "write_target"
+
+
+@pytest.mark.parametrize("language", ["en", "same", "ja", "Latin (classical)"])
+def test_custom_instruction_takes_priority_in_all_languages(language):
+    prompts = PromptsConfig(formal_en="my exact English template")
+    base, _ = build_write_prompt("Short.", "formal", prompts, output_language=language)
+    prompt, hint = build_write_prompt("Short.", "formal", prompts, "  Use one sentence.  ", language)
+    assert prompt.startswith(base) and "highest priority" in prompt and prompt.endswith("Use one sentence.")
+    assert hint.key == "custom"
+    if language == "en":
+        assert base == prompts.formal_en
+
+
+@pytest.mark.parametrize("template", [
+    "Keep {json} literal.", "{target_lang} first.", "{tone_instruction} first.",
+    "Use {target_lang}. {tone_instruction}",
+])
+def test_custom_write_templates_fill_only_known_slots(tmp_path, template):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[prompts]\nwrite_same_language = "No translation please."\n'
+        f'write_target = "{template}"\n', encoding="utf8",
+    )
+    cfg, _ = load_config(path)
+    assert cfg.hotkeys.output_language == "en"
+    prompt, _ = build_write_prompt("Hallo", "casual", cfg.prompts, output_language="日本語")
+    assert prompt.count("Japanese") == 1 and prompt.count("casual") == 1
+    assert "{target_lang}" not in prompt and "{tone_instruction}" not in prompt
+    assert ("{json}" in prompt) == ("{json}" in template)
+    same, _ = build_write_prompt("Hallo", "formal", cfg.prompts, output_language="same")
+    assert same.startswith("No translation please.") and "professional" in same
+
+
+def test_write_language_options_and_template_defaults():
+    assert write_language_options(("auto", "English", "日语", "zh-cn", "日本語", " Latin ", "same")) == (
+        "same", "en", "zh-CN", "ja", "Latin",
+    )
+    for source in (Path("config.example.toml").read_text(encoding="utf8"), _render_fallback_toml()):
+        data = tomllib.loads(source)
+        assert data["hotkeys"]["output_language"] == "en" and data["schema_version"] == 2
+        assert data["prompts"]["write_same_language"] == PromptsConfig.write_same_language
+        assert data["prompts"]["write_target"] == PromptsConfig.write_target
+
+
+@pytest.mark.parametrize("invalid", [None, 9, [], {}, " ", "auto", "not-configured", "fr\nja"])
+def test_write_state_defaults_and_unknown_language_fallback(tmp_path, invalid):
+    path = tmp_path / "state.json"
+    path.write_text('{"schema_version":2,"last_write_tone":"formal"}', encoding="utf8")
+    assert load_state(path).last_write_lang == "same"
+    path.write_text(json.dumps({"schema_version": 2, "last_write_lang": invalid, "unrelated": 42}), encoding="utf8")
+    state = load_state(path)
+    assert state.last_write_lang == "same"
+    state.last_write_lang = " 日本語 "
+    assert save_state(state, path)
+    data = json.loads(path.read_bytes())
+    assert data["last_write_lang"] == "ja" and data["schema_version"] == 2 and data["unrelated"] == 42

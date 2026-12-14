@@ -35,7 +35,7 @@ class PopupFlow:
     def setup(self, app: AppController, window: type[PopupWindow]) -> None:
         app._popup_req_id = 0
         app._stream_cancel_event: threading.Event | None = None
-        app._popup_cache: dict[tuple[str, str], str] = {}
+        app._popup_cache: dict[tuple[str, ...], str] = {}
         app._last_popup_had_key_error = False
         app._word_result: LemmaResult | None = None
         app._offline_entry: OfflineDictEntry | None = None
@@ -46,6 +46,7 @@ class PopupFlow:
             initial_tab=app._state.last_tab,
             initial_target_lang=app._state.last_target_lang,
             initial_tone=app._state.last_write_tone,
+            initial_write_lang=app._state.last_write_lang,
             initial_width=app._state.popup_width,
             initial_height=app._state.popup_height,
         )
@@ -148,9 +149,12 @@ class PopupFlow:
         if tab == "translate" and app._state.last_target_lang != target_lang:
             app._state.last_target_lang = target_lang
             changed = True
-        if tab == "write" and app._state.last_write_tone != tone:
-            app._state.last_write_tone = tone
-            changed = True
+        if tab == "write":
+            write_lang = app._popup.current_write_language
+            if (app._state.last_write_tone, app._state.last_write_lang) != (tone, write_lang):
+                app._state.last_write_tone = tone
+                app._state.last_write_lang = write_lang
+                changed = True
         if changed:
             save_state(app._state, app._state_path)
 
@@ -206,9 +210,10 @@ class PopupFlow:
                 tone,
                 app._config.prompts,
                 custom_instruction=custom_inst,
+                output_language=write_lang,
             )
             app._popup.set_context_badges(write_hint=mode_hint)
-            cache_key = ("write", f"{tone}:{custom_inst}")
+            cache_key = ("write", tone, write_lang, custom_inst)
             mode_tag = f"popup:write:{tone}"
 
         app._cancel_popup_stream()
@@ -257,7 +262,7 @@ class PopupFlow:
 
     def _stream(
         self, app: AppController, system_prompt: str, source_text: str, mode_tag: str,
-        cache_key: tuple[str, str], is_dict_card: bool, credentials: tuple[str, str | None] | None = None,
+        cache_key: tuple[str, ...], is_dict_card: bool, credentials: tuple[str, str | None] | None = None,
     ) -> None:
         req_id = app._popup_req_id
         cancel_event = threading.Event()
@@ -297,15 +302,14 @@ class PopupFlow:
         app._popup.append_stream_chunk(chunk)
 
     def stream_done(
-        self, app: AppController, req_id: int, full_text: str, elapsed_s: float, cache_key: tuple[str, str]
+        self, app: AppController, req_id: int, full_text: str, elapsed_s: float, cache_key: tuple[str, ...]
     ) -> None:
         if req_id != app._popup_req_id:
             return
         app._popup_cache[cache_key] = full_text
-        kind, target = cache_key
-        if kind == "dictionary" and app._word_result is not None:
+        if cache_key[0] == "dictionary" and app._word_result is not None:
             # A language switch during streaming must not relabel this result.
-            app._dict_store.put_cached(app._word_result.lemma, full_text, target)
+            app._dict_store.put_cached(app._word_result.lemma, full_text, cache_key[1])
         if app._popup.isVisible():
             app._popup.finish_streaming(full_text, elapsed_s)
 

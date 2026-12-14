@@ -6,6 +6,7 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Write now defaults to Match source and remembers the selected output language. Choose English, Simplified Chinese or another configured target with any tone and an optional instruction. Hotkeys keep their English defaults and accept a separate `[hotkeys].output_language` setting.
 - English dictionary lookups share cached definitions and favorites across inflected forms. The card shows the original selection beside its lemma.
 - Optional Standard and Full ECDICT packs, with verified downloads, local imports and removal in Settings. Local hits open immediately without a model request. AI Deep Dive adds usage examples and collocations on demand.
 - Vocabulary v2 groups saved forms by lemma and preserves legacy entries. Export structured Markdown, UTF-8 CSV or six-column Anki TSV with escaped HTML and a dedicated tags column.
@@ -25,6 +26,7 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 
 ### Fixed
 
+- Windows tests keep Qt windows and the system tray off the desktop. Packaged smoke tests check that the tray icon stays hidden while the application starts and shuts down.
 - Detect the fail and null backends in keyring 25.7.0 and fall back to Windows Credential Manager unless the user explicitly selected a backend.
 
 ## [1.1.0] - 2026-12-13
