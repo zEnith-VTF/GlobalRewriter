@@ -171,3 +171,88 @@ def test_online_pronunciation_comment_preserves_crlf(tmp_path: Path) -> None:
     assert b"\r\r\n" not in saved
     assert b"online_pronunciation = false  # keep\r\n" in saved
     assert load_config(path)[0].api.online_pronunciation is False
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "",
+        '[ocr]\nengine = "VISION"\nlanguage = "en_US"\nvision_model = 1\nauto_fallback_to_vision = "true"',
+        '[ocr]\nengine = 2\nlanguage = "invalid"\nenabled = "false"\nauto_fallback_to_vision = 1',
+        'ocr = "vision"\n[hotkeys]\nscreenshot_ocr = false',
+    ],
+)
+def test_ocr_legacy_and_invalid_defaults(tmp_path, invalid):
+    from global_rewriter.config import OcrConfig
+
+    path = tmp_path / "config.toml"
+    raw = ("schema_version = 2\n" + invalid).encode()
+    path.write_bytes(raw)
+    cfg, warnings = load_config(path)
+    assert not warnings and path.read_bytes() == raw
+    assert cfg.schema_version == 2
+    assert cfg.ocr == OcrConfig(True, "windows", "auto", "", False)
+    assert cfg.hotkeys.screenshot_ocr == "Ctrl+Alt+Q"
+
+
+@pytest.mark.parametrize("language", ["auto", "zh-Hans-CN", "en-US", "ja", "es-419"])
+def test_ocr_atomic_update_and_disable_shortcut(tmp_path, language):
+    from global_rewriter.config import OcrConfig, update_ocr_settings_in_config
+    from global_rewriter.migrations import UnsupportedSchema
+
+    path = tmp_path / "config.toml"
+    raw = (
+        b'\xef\xbb\xbfschema_version = 2\r\n# original\r\n[hotkeys]\r\nundo = "Alt+Z"\r\n'
+        b'[ocr]\r\nengine = "windows"  # keep\r\nvision_model = "abc#def" # model\r\n'
+    )
+    path.write_bytes(raw)
+    settings = OcrConfig(True, "vision", language, 'qwen#2"vl', True)
+    update_ocr_settings_in_config(settings, path, screenshot_ocr="")
+    data = path.read_bytes()
+    assert data.startswith(raw.split(b"undo")[0])
+    assert b'engine = "vision"  # keep\r\n' in data and b' # model\r\n' in data
+    assert b"\n" not in data.replace(b"\r\n", b"")
+    cfg, warnings = load_config(path)
+    assert not warnings and cfg.ocr == settings
+    assert cfg.hotkeys.screenshot_ocr == "" and cfg.hotkeys.undo == "Alt+Z"
+    update_ocr_settings_in_config(OcrConfig(enabled=False), path)
+    saved = load_config(path)[0]
+    assert not saved.ocr.enabled and not saved.hotkeys.screenshot_ocr
+    future = b"schema_version = 99\r\n"
+    path.write_bytes(future)
+    with pytest.raises(UnsupportedSchema):
+        update_ocr_settings_in_config(settings, path)
+    assert path.read_bytes() == future
+
+
+def test_ocr_hotkey_registration_conflict_and_separate_dispatch(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from global_rewriter import win32_input
+    from global_rewriter.config import OcrConfig, update_ocr_settings_in_config
+    from global_rewriter.controller import AppController
+
+    path = tmp_path / "config.toml"
+    path.write_text("schema_version = 2\n", encoding="utf-8")
+    controller = Mock(_paused=False, _config=load_config(path)[0])
+    hotkeys = AppController._hotkey_map(controller)
+    assert list(hotkeys.values()) == ["Ctrl+Alt+" + key for key in "EFGZQ"]
+    AppController._on_hotkey_main(controller, "screenshot_ocr")
+    controller.screenshot_ocr_requested.emit.assert_called_once()
+    controller._rewrite_flow.on_hotkey.assert_not_called()
+    update_ocr_settings_in_config(OcrConfig(), path, screenshot_ocr=" Alt+Ctrl+E ")
+    controller._config = load_config(path)[0]
+    hooks = win32_input.InputHookService(Mock(), Mock(), Mock(), Mock())
+    hooks._desired_hotkeys = AppController._hotkey_map(controller)
+    fake = Mock()
+    monkeypatch.setattr(win32_input, "user32", fake)
+    hooks._register_all_hotkeys()
+    assert fake.RegisterHotKey.call_count == 4
+    assert len(hooks._last_conflicts) == 1 and hooks._last_conflicts[0].key == "shortcut_duplicate"
+    assert hooks._last_conflicts[0].params["second"] == "screenshot_ocr"
+    for enabled, shortcut in ((True, ""), (False, "Ctrl+Alt+Q")):
+        update_ocr_settings_in_config(OcrConfig(enabled=enabled), path, screenshot_ocr=shortcut)
+        controller._config = load_config(path)[0]
+        assert "screenshot_ocr" not in AppController._hotkey_map(controller)
+        AppController._on_hotkey_main(controller, "screenshot_ocr")
+    controller.screenshot_ocr_requested.emit.assert_called_once()

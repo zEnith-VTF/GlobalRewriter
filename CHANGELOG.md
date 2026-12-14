@@ -4,8 +4,14 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-14
+
 ### Added
 
+- Press `Ctrl+Alt+Q` or choose **Screenshot OCR** in the tray to select a region across monitors with different DPI settings. Windows 11's native `Windows.Media.Ocr` reads the selection offline in memory using installed language packs and removes extra spaces between Chinese characters.
+- **Vision OCR** can retry a crop with a vision-capable model, including local Ollama. Sending images by default or automatically retrying failed recognition requires explicit opt-in in Settings.
+- Recognized text opens in the Translate and Write popup. Look up single English words in an installed ECDICT pack, star them and export favorites to Anki TSV. Text requests still follow the configured provider and cache rules.
+- **Check for updates** in the tray and Settings makes one credential-free GitHub request on demand. Open the official release page or copy the Scoop update command. There is no background polling, download or installation.
 - A standard-library generator and [local submission guide](docs/PACKAGING.md) for WinGet and Scoop manifests, with candidates for the published v1.2.0 Windows EXE.
 - [Code signing preparation](docs/CODE_SIGNING.md) covering SignPath Foundation eligibility, draft application materials and a proposed release workflow. The v1.2.0 EXE remains unsigned.
 

@@ -679,3 +679,94 @@ def test_pack_download_can_cancel_without_installing(app, ctrl, monkeypatch):
     assert not panel.store.path.exists()
     assert panel.status.text() == i18n.tr("cancelled")
     dialog.close()
+
+
+def test_ocr_actions_and_settings_fit_default_windows_in_both_languages(ctrl, app, monkeypatch):
+    monkeypatch.setattr(settings_dialog.WindowsOcrEngine, "available_languages", lambda: ("en-US", "zh-Hans-CN"))
+    settings = SettingsDialog(ctrl._config.api, ocr_config=ctrl._config.ocr, ocr_shortcut="Alt+Q")
+    settings.show()
+    popup = ctrl._popup
+    try:
+        settings._ocr_model.setText("qwen2.5vl")
+        settings._ocr_language.setCurrentIndex(2)
+        settings._ocr_engine.setCurrentIndex(1)
+        popup.set_ocr_actions(copy=True, vision=True)
+        popup.set_offline_card(True)
+        popup.set_context_badges(translate_direction=("dictionary", "en"))
+        popup.show_cached_result("dictionary", True, i18n.Message("dict_hit"))
+        for lang in ("en", "zh-CN"):
+            i18n.set_language(lang)
+            settle(app)
+            assert settings._ocr_language.currentData() == "zh-Hans-CN"
+            assert settings._ocr_model.text() == "qwen2.5vl" and settings._ocr_privacy.isVisible()
+            assert settings._ocr_engine.currentText() == i18n.tr("ocr_remote")
+            assert settings._ocr_language.itemText(0) == i18n.tr("ocr_auto")
+            assert "Alt+Q" in settings._ocr_enabled.text()
+            assert ctrl._tray._ocr_action.text() == i18n.tr("ocr_menu") + "\tCtrl+Alt+Q"
+            assert popup._ocr_copy_btn.text() == i18n.tr("ocr_copy")
+            assert popup._ocr_vision_btn.text() == i18n.tr("ocr_again")
+            assert popup._ocr_copy_btn.geometry().right() < popup._ocr_vision_btn.geometry().left()
+            assert settings._scroll.horizontalScrollBar().maximum() == 0
+            assert settings.height() <= 620 and settings.width() <= 700
+            check_widths(settings)
+            for tab in ("write", "translate"):
+                popup.set_active_tab(tab)
+                settle(app)
+                check_widths(popup)
+                assert popup.width() <= 430 and popup.height() <= 320
+            popup.set_ocr_actions(vision=True)
+            popup.show_error(i18n.Message("ocr_no_language_pack"))
+            settle(app)
+            assert popup._ocr_vision_btn.text() == i18n.tr("ocr_retry")
+            check_widths(popup)
+            popup.set_ocr_actions(copy=True, vision=True)
+            popup.show_cached_result("dictionary", True, i18n.Message("dict_hit"))
+        settings._ocr_engine.setCurrentIndex(0)
+        assert settings._ocr_language.isEnabled() and not settings._ocr_privacy.isVisible()
+        settings._ocr_fallback.setChecked(True)
+        assert settings._ocr_privacy.isVisible()
+    finally:
+        settings.close()
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_update_dialog_labels_and_status_fit_after_retranslation(ctrl, app, available):
+    from global_rewriter import __version__
+    from global_rewriter.ui.update_dialog import UpdateDialog
+    from global_rewriter.update_checker import RELEASES_PAGE_URL, UpdateInfo
+
+    settings = SettingsDialog(ctrl._config.api)
+    settings.show()
+    info = UpdateInfo(
+        __version__, "1.10.0", True, RELEASES_PAGE_URL + "/tag/v1.10.0", "2026-12-10T03:00:00Z",
+        "A very long release summary\n" * 40,
+    )
+    dialog = UpdateDialog(info if available else i18n.Message("update_rate_limited"), ctrl._clipboard)
+    dialog.show()
+    try:
+        settings.set_update_status(i18n.Message("update_latest", version=__version__))
+        for lang in ("en", "zh-CN", "en"):
+            i18n.set_language(lang)
+            settle(app)
+            assert ctrl._tray._update_action.text() == i18n.tr("update_menu")
+            assert settings._update_btn.text() == i18n.tr("update_check")
+            assert settings._update_status.text() == i18n.tr("update_latest", version=__version__)
+            assert settings._version_label.text().endswith("v" + __version__)
+            assert dialog._open.text() == i18n.tr("update_open" if available else "update_browser")
+            assert dialog._later.text() == i18n.tr("update_later")
+            assert dialog._later.geometry().right() < dialog._open.geometry().left()
+            assert dialog.width() <= 520 and dialog.height() <= 370
+            if available:
+                assert dialog._version.text().strip().endswith("v1.10.0")
+                assert dialog._date.text() == i18n.tr("update_published", date="2026-12-10")
+                assert dialog._notes.toPlainText() == info.notes
+                assert dialog._copy.text() == i18n.tr("update_scoop")
+                assert dialog._copy.geometry().right() < dialog._open.geometry().left()
+                assert dialog._notes.verticalScrollBar().maximum() > 0
+            else:
+                assert dialog._feedback.text() == i18n.tr("update_rate_limited")
+            check_widths(settings)
+            check_widths(dialog)
+    finally:
+        settings.close()
+        dialog.close()

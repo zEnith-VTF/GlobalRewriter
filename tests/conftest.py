@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QDesktopServices
 from PyQt5.QtWidgets import QDialog, QFileDialog, QMessageBox, QSystemTrayIcon, QWidget
 
 from global_rewriter import secrets_store
@@ -13,11 +14,19 @@ from global_rewriter.logging_setup import clear_registered_secrets
 @pytest.fixture(autouse=True)
 def isolate_desktop(monkeypatch):
     """Keep Windows QPA metrics and logical Qt visibility, but never map a top-level window."""
-    from global_rewriter.ui import floating_icon, status_pill
+    from global_rewriter.ui import floating_icon, screenshot_overlay, status_pill
     from global_rewriter.ui.popup import window
 
     def noop(*args, **kwargs):
         pass
+
+    def forbidden_capture(*args):
+        pytest.fail("Inject a synthetic QImage instead of capturing the desktop")
+
+    monkeypatch.setattr(screenshot_overlay, "_bitblt", forbidden_capture)
+    monkeypatch.setattr(screenshot_overlay, "_place_overlay", noop)
+    monkeypatch.setattr(screenshot_overlay, "get_cursor_physical_pos", lambda: (0, 0))
+    monkeypatch.setattr(QDesktopServices, "openUrl", Mock(return_value=False))
 
     for method in ("show", "hide", "showMessage", "setVisible"):
         monkeypatch.setattr(QSystemTrayIcon, method, noop)
@@ -45,6 +54,7 @@ def isolate_desktop(monkeypatch):
     monkeypatch.setattr(QDialog, "setVisible", hidden_show(QDialog.setVisible))
     monkeypatch.setattr(QWidget, "setVisible", hidden_show(QWidget.setVisible))
     monkeypatch.setattr(QDialog, "exec_", hidden_show(QDialog.exec_))
+    monkeypatch.setattr(QDialog, "open", hidden_show(QDialog.open))
     for method in ("activateWindow", "raise_"):
         monkeypatch.setattr(QWidget, method, no_activation(getattr(QWidget, method)))
 

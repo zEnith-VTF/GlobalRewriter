@@ -1,8 +1,10 @@
 r"""Render the README from live PyQt5 widgets and synthetic, offline examples.
 
-Windows, from the project root (Pillow is a preview-only dependency):
-    .\.venv\Scripts\python.exe -m pip install Pillow==13.0.0
-    .\.venv\Scripts\python.exe scripts/render_previews.py
+Windows, from the project root (keep Pillow out of the packaging environment):
+    python -m venv build\preview-venv
+    .\build\preview-venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:
+    .\build\preview-venv\Scripts\python.exe -m pip install --only-binary=:all: Pillow==13.0.0
+    .\build\preview-venv\Scripts\python.exe scripts/render_previews.py
 
 No screenshot of the desktop, system clipboard, credentials or provider is used.
 """
@@ -30,6 +32,7 @@ from PyQt5.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainter
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
+from global_rewriter import APP_NAME, __version__
 from global_rewriter.config import ApiConfig, DEFAULT_TARGET_LANGUAGES, UiConfig
 from global_rewriter.ecdict_store import OfflineDictEntry, PackInfo
 from global_rewriter.i18n import Message, set_language
@@ -163,12 +166,26 @@ def settings(zh):
     store = Mock()
     store.info.return_value = PackInfo("standard", 59_137, "1", 13_606_912)
     store.path.is_file.return_value = True
-    with patch.object(settings_dialog, "get_api_key", return_value=(None, "keyring")), \
-            patch.object(settings_dialog, "mask_api_key", return_value="••••••••"):
+    with (
+        patch.object(settings_dialog, "get_api_key", return_value=(None, "keyring")),
+        patch.object(settings_dialog, "mask_api_key", return_value="••••••••"),
+        patch.object(settings_dialog.WindowsOcrEngine, "available_languages", return_value=("en-US", "zh-Hans-CN")),
+    ):
         dialog = settings_dialog.SettingsDialog(config, ui_config=ui, offline_store=store)
     dialog._on_test_done(True, Message("tested", model=config.model, ms=182))
     hidden(dialog)
-    assert not dialog._scroll.horizontalScrollBar().maximum() and not dialog._scroll.verticalScrollBar().maximum()
+    # Expand only the hidden preview to include the entire form and the fixed footer.
+    scroll = dialog._scroll
+    dialog.resize(dialog.width(), dialog.height() + scroll.verticalScrollBar().maximum())
+    settle()
+    assert not scroll.horizontalScrollBar().maximum() and not scroll.verticalScrollBar().maximum()
+    assert dialog._version_label.text() == f"{APP_NAME} v{__version__}"
+    for control in (
+        dialog._ocr_enabled, dialog._ocr_engine, dialog._ocr_language, dialog._ocr_model, dialog._ocr_fallback,
+        dialog._version_label, dialog._update_btn, dialog._save_btn,
+    ):
+        assert control.isVisible() and control.visibleRegion().boundingRect() == control.rect()
+        assert control.width() >= control.sizeHint().width()
     return dialog
 
 
@@ -197,8 +214,10 @@ def stills(zh):
     for name, widget in (("translate", translation), ("dictionary", card),
                          ("write_diff", write), ("settings", settings(zh))):
         image = capture(widget, 2)
-        if isinstance(widget, PopupWindow) and widget._output_view.verticalScrollBar().maximum():
-            raise RuntimeError(f"Clipped output in {name}")
+        if isinstance(widget, PopupWindow):
+            output = widget._output_view
+            if output.horizontalScrollBar().maximum() or output.verticalScrollBar().maximum():
+                raise RuntimeError(f"Clipped output in {name}")
         save_png(image, target / f"preview_{name}.png")
         widget.close()
     icon.close()

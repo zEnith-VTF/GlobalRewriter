@@ -6,7 +6,7 @@ from PyQt5.QtCore import QRectF, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QWidget
 
-from global_rewriter.i18n import language_events, tr
+from global_rewriter.i18n import language_events, render, tr
 from global_rewriter.win32_dpi import (
     apply_non_activating_topmost_style,
     compute_clamped_physical_pos,
@@ -95,6 +95,6 @@ class StatusPillWidget(QWidget):
         font = QFont("Microsoft YaHei UI", 9)
         p.setFont(font)
         p.setPen(QColor("#F1F5F9"))
-        text = f"{self._base_text or tr('busy')}{'.' * self._dots}"
+        text = f"{render(self._base_text) or tr('busy')}{'.' * self._dots}"
         p.drawText(rect.adjusted(24.0, 0.0, -8.0, 0.0), Qt.AlignVCenter | Qt.AlignLeft, text)
         p.end()

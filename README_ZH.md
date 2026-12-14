@@ -2,23 +2,23 @@
 
 # GlobalRewriter
 
-**在 Windows 11 上划词翻译、双击查词，逐词核对改写后再替换。**
+**在 Windows 11 上划词或截屏翻译、双击查词，逐词核对改写后再替换。**
 
 [English](README.md) · [简体中文](README_ZH.md)
 
 [![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
-[![Portable EXE 28.718 MB](https://img.shields.io/badge/Portable%20EXE-28.718%20MB-1262D6)](#footprint)
-[![Private commit 37.070 MiB](https://img.shields.io/badge/Private%20commit-37.070%20MiB-1262D6)](#footprint)
-[![529 tests](https://img.shields.io/badge/Tests-529%20passed-22863A)](#source)
+[![Portable EXE 29.101 MB](https://img.shields.io/badge/Portable%20EXE-29.101%20MB-1262D6)](#footprint)
+[![Private commit 36.031 MiB](https://img.shields.io/badge/Private%20commit-36.031%20MiB-1262D6)](#footprint)
+[![649 tests](https://img.shields.io/badge/Tests-649%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
   <img src="docs/images/demo.gif" width="864" alt="双击查词、划词翻译、逐词对比并原位替换的英文界面演示" />
 </p>
 
-[快速开始](#start) · [数据流向](#privacy) · [校验 EXE](#verify) · [实测基准](#footprint)
+[快速开始](#start) · [截屏识别翻译](#ocr) · [数据流向](#privacy) · [校验 EXE](#verify) · [实测基准](#footprint)
 
 </div>
 
@@ -29,15 +29,28 @@
 | 流式翻译 | 词典卡片 |
 | --- | --- |
 | <img src="docs/images/zh/preview_translate.png" alt="流式翻译" width="100%" /> | <img src="docs/images/zh/preview_dictionary.png" alt="词典卡片" width="100%" /> |
-| **逐词对比** | **模型设置** |
-| <img src="docs/images/zh/preview_write_diff.png" alt="逐词对比" width="100%" /> | <img src="docs/images/zh/preview_settings.png" alt="模型设置" width="100%" /> |
+
+<p align="center">
+  <img src="docs/images/zh/preview_write_diff.png" alt="写作页签中的逐词对比" width="538" />
+</p>
 
 预览使用[真实 Qt 控件渲染](scripts/render_previews.py)，示例文字、连接状态和耗时均为模拟数据。
 
 <a id="start"></a>
 ## 快速开始
 
-已有 API Key 或已下载本地模型时，以下任一路径约需两分钟。使用发布版时，请从[同一次发布](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)下载 `GlobalRewriter.exe` 和 `SHA256SUMS.txt`，[校验文件](#verify)后启动。单文件包无需安装 Python。右键托盘图标，打开**设置与切换模型…**。
+### 安装
+
+**便携版 EXE**　从[同一次发布](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)下载 `GlobalRewriter.exe` 和 `SHA256SUMS.txt`，[校验文件](#verify)后启动。无需安装 Python。
+
+**Scoop**　已安装 Scoop 的用户可以添加项目自有仓库，再安装仓库中的已发布版本。添加仓库只需一次。
+
+```powershell
+scoop bucket add zenith-vtf https://github.com/zEnith-VTF/scoop-bucket
+scoop install zenith-vtf/globalrewriter
+```
+
+Windows 离线识别无需 API Key。需要翻译或改写时，右键托盘图标，打开**设置与切换模型…**，选择下列一种服务。
 
 **测试前先核对服务商。** Windows 凭据管理器为每个官方预设和每个自定义来源（协议、主机、端口）分别保存 Key。留空会保留当前服务商的 Key。旧共享密钥只会迁到首次配置的远程服务商，且仅在对应槽位为空时迁移。**`REWRITER_API_KEY` 会覆盖所有远程服务商的已存密钥。** 本机回环地址不会使用这两种云端凭据。
 
@@ -61,6 +74,27 @@ ollama pull qwen2.5:7b
 
 **首次体验**　选中编辑器里的一句话，点击浮动图标。先试**翻译**，再试**写作 → 对比**。在支持的浏览器只读网页中双击一个英文单词即可打开词典卡片。
 
+<a id="ocr"></a>
+## v1.3.0 截屏识别翻译（OCR）
+
+按 **Ctrl+Alt+Q** 或从托盘选择**截屏识别翻译**，拖动鼠标框选图片、扫描版 PDF 或游戏中的文字。支持跨越不同 DPI 缩放比例的显示器框选。按 **Esc** 或点右键取消框选。
+
+默认使用 Windows 11 原生 `Windows.Media.Ocr` 离线识别，无需密钥。截图只在内存中处理，不保存图片文件，并自动清理中文字符间的多余空格。**识别完成后会立即查词或翻译。** 即使截图留在本机，识别出的文字仍可能发往你配置的模型。
+
+- **单个英文单词**命中已安装的 ECDICT 离线词库时，直接显示词典卡片。点星标收藏，再从托盘选择**导出单词本**，生成可导入 Anki 的 TSV 文件。
+- **整句文字**直接进入**翻译**页签。切换到**写作**即可改写，点**复制原文**可保留识别结果。截图内容只读，无法原位替换。
+- **离线语种**取决于本机安装的 Windows OCR 语言包。中文版 Windows 11 通常自带中英文。日语、韩语等可在 Windows 语言设置中添加相应的 OCR 语言包，再到应用内选择识别语言。
+- **AI 视觉重识**可让当前接口的视觉模型重新读取框选图片，也支持本机 Ollama 视觉模型。离线识别失败时可点**改用 AI 视觉识别**。设置中的视觉识别引擎和自动回退均需主动启用。保留默认设置时，仅在手动重识时发送图片。
+- **游戏截图**请使用**无边框窗口化或窗口模式**。独占全屏 DirectX 画面可能截出黑屏。应用只在普通用户态截取桌面画面，不向游戏进程注入代码。
+
+### 手动检查更新
+
+从托盘或设置页底部点**检查更新**，每次检查只发起一次不带凭据的请求，启动时和后台都不会自动检查。发现新版后，可打开 GitHub 官方发布页，或复制 `scoop update globalrewriter` 自行执行。应用不会自动下载或安装更新。
+
+<p align="center">
+  <img src="docs/images/zh/preview_settings.png" alt="设置中的 Windows 离线识别、可选视觉回退、ECDICT 和检查更新按钮" width="700" />
+</p>
+
 ## 日常使用
 
 - **翻译**可自动判断中英互译方向，也可以指定目标语言或自定义语言。结果流式显示在可调大小的双页签弹窗中。只读选区可复制，替换按钮禁用。
@@ -73,12 +107,13 @@ ollama pull qwen2.5:7b
 
 | 按键 | 操作 |
 | --- | --- |
+| `Ctrl+Alt+Q` | 框选屏幕区域，识别文字并翻译或查词 |
 | `Ctrl+Alt+E` | 按当前托盘模式原位改写 |
 | `Ctrl+Alt+F` / `Ctrl+Alt+G` | 正式英文 / 润色英文 |
 | `Ctrl+Alt+Z` | 在原窗口撤销上一次替换 |
 | `Ctrl+Enter` / `Esc` | 在弹窗中替换可编辑选区 / 关闭弹窗 |
 
-快捷键默认输出英语，独立于写作页签。在 `config.toml` 的 `[hotkeys]` 下设置 `output_language = "same"` 可按原文语言润色，也可用 `"ja"` 等目标语言。保存后从托盘重载配置。改回 `"en"` 即可使用原来的英文提示词。
+改写快捷键默认输出英语，独立于写作页签。在 `config.toml` 的 `[hotkeys]` 下设置 `output_language = "same"` 可按原文语言润色，也可用 `"ja"` 等目标语言。保存后从托盘重载配置。改回 `"en"` 即可使用原来的英文提示词。
 
 ```toml
 [ui]
@@ -96,6 +131,9 @@ online_pronunciation = true
 
 | 触发场景 | 数据与去向 |
 | --- | --- |
+| 截屏识别翻译 | 框选时在内存中暂存完整桌面画面，选定后保留裁剪图供识别和重试，关闭或取消时释放。Windows OCR 在本机运行。识别文字沿用下方翻译和查词规则。**复制原文**使用普通剪贴板。 |
+| 视觉识别 | 手动重识会将框选图片及转录指令发送给配置的模型，该接口可能位于远端。选用视觉引擎后，每次框选都会发送图片。主动开启自动回退后，Windows OCR 失败时会自动发送图片。 |
+| 检查更新 | 仅在点击时向 `https://api.github.com/repos/zEnith-VTF/GlobalRewriter/releases/latest` 发起一次 GET 请求，带应用版本，不发送凭据、截图或原文。无启动检查或后台轮询。 |
 | 划选文本 | Windows UI Automation 在本机读取选区。剪贴板回退会尝试恢复原有多种格式，并为临时写入设置排除历史记录标记。主动点击**复制**会正常写入剪贴板。 |
 | 翻译、写作、快捷键改写或双击查词 | 需要生成结果时，选中文本和提示词只发往你配置的 LLM `base_url` 或本机 Ollama。双击查词可自动触发，可从托盘关闭。请同时考虑代理、重定向和下游服务商的数据政策。 |
 | 拉取模型或测试连接 | 所选接口会收到模型列表请求或简短的测试提示词，以及适用的凭据。 |
@@ -148,7 +186,7 @@ gh attestation verify .\GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
 
 | 项目 | 平台 | 是否自备 API Key | 截图 OCR | 逐词对比 | 浏览器双击查词 + Anki | 插件 | 技术栈与定位 | 协议 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **GlobalRewriter** | 仅 Windows 11 | 云端需要，本机 Ollama 无需 | 无 | 有 | 有，TSV 导入 | 无 | PyQt5 + Win32，单文件托盘应用 | MIT |
+| **GlobalRewriter** | 仅 Windows 11 | 云端需要，本机 Ollama 无需 | Windows 离线识别 + 可选视觉模型 | 有 | 有，TSV 导入 | 无 | PyQt5 + Win32，单文件托盘应用 | MIT |
 | [STranslate](https://github.com/STranslate/STranslate) | Windows | 取决于服务，有[本地选项](https://stranslate.zggsong.com/) | 有 | — | 有生词工具，完整组合 — | [有](https://stranslate.zggsong.com/plugins/) | WPF，多服务翻译 | MIT |
 | [WritingTools](https://github.com/theJayTea/WritingTools) | Windows、Linux、macOS | 云端需要，本地可选 | — | — | — | — | [Python + PySide6](https://github.com/theJayTea/WritingTools/blob/main/Windows_and_Linux/requirements.txt)，Mac 用 Swift，全局写作 | GPL-3.0 |
 | [nextai-translator](https://github.com/nextai-translator/nextai-translator) | Windows、macOS、Linux、浏览器 | 文档中的云端方案需要 | 支持截图翻译 | — | 有生词本，完整组合 — | — | [Tauri + React](https://github.com/nextai-translator/nextai-translator/blob/main/package.json)，桌面与浏览器 | [AGPL-3.0](https://github.com/nextai-translator/nextai-translator/blob/main/LICENSE) |
@@ -157,17 +195,17 @@ gh attestation verify .\GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
 <a id="footprint"></a>
 ## 架构与体积性能实测
 
-托盘应用使用五个直接运行时依赖。PyQt5 构建界面，httpx 流式获取模型响应，keyring 对接 Windows 凭据管理器，comtypes 与 pywin32 连接系统能力。客户端使用 Win32 输入钩子、UI Automation 和逐显示器 DPI 感知，无内嵌浏览器引擎。
+PyQt5 构建界面，httpx 流式获取模型响应，keyring 对接 Windows 凭据管理器，comtypes 与 pywin32 连接系统能力。七个锁定版本的 WinRT 包提供原生 OCR 和内存图像解码接口。客户端使用 Win32 输入钩子、UI Automation 和逐显示器 DPI 感知。EXE 不含内嵌浏览器引擎、Pillow 或 ONNX Runtime。
 
-以下为 **v1.2.0** 本地构建的一次实测结果。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
+以下为 **v1.3.0** 本地构建的一次实测结果。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
 
 | 指标 | 实测结果 |
 | --- | --- |
-| 单文件 EXE | 28,718,051 字节，换算后约 27.388 MiB 或 28.718 MB |
-| [私有工作集](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 35,020,800 字节（33.398 MiB） |
-| [私有提交内存](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 38,871,040 字节（37.070 MiB） |
-| [工作集](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64)相加 | 79,151,104 字节（75.484 MiB） |
-| 按整机归一化的空闲 CPU | 稳定 18 秒后采样 8.016 秒，观测值 0.008122% |
+| 单文件 EXE | 29,100,574 字节，换算后约 27.752 MiB 或 29.101 MB |
+| [私有工作集](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 33,869,824 字节（32.301 MiB） |
+| [私有提交内存](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,781,504 字节（36.031 MiB） |
+| [工作集](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64)相加 | 79,937,536 字节（76.234 MiB） |
+| 按整机归一化的空闲 CPU | 稳定 18 秒后采样 8.0039 秒，观测值 0.008134% |
 
 [测量脚本](scripts/measure_footprint.ps1)在 `build/footprint/` 下使用隔离配置。托盘与钩子已加载，暂停输入处理，不注册快捷键，跳过凭据和开机自启状态查询。期间不执行翻译，Qt 事件循环在 30 秒后正常退出。统计包括单文件启动器和 GUI 子进程。私有工作集只计算驻留的私有内存页。`PrivateMemorySize64` 为私有提交字节，可能包含已换出的内存。`WorkingSet64` 为驻留页面，相加可能重复计算共享页。内存取采样结束时的快照。CPU 为两个进程的 CPU 时间增量之和除以实际采样时长和逻辑处理器数，再乘 100。本次采样的两个进程共计使用 0.015625 秒 CPU 时间，其他运行条件下可能不同。
 
@@ -192,7 +230,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-如果正在运行输出目录中的程序，请先从托盘退出该程序再重新打包。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。v1.2.0 通过 **529 项测试**，包含 Windows 集成测试。
+如果正在运行输出目录中的程序，请先从托盘退出该程序再重新打包。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。v1.3.0 通过 **649 项测试**，包含 Windows 集成测试。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:

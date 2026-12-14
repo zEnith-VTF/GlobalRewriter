@@ -23,6 +23,20 @@ offline_enabled = true
 # Leave empty for the project's dictionary release. Only use a trusted HTTPS manifest.
 pack_manifest_url = ""
 
+[ocr]
+enabled = true
+# "windows" uses installed Windows OCR packs offline. Selecting "vision" sends
+# each screenshot to the configured [api].base_url, which may be remote.
+engine = "windows"
+# Windows OCR language pack, e.g. "zh-Hans-CN", "en-US" or "ja".
+# "auto" prefers your Windows profile languages.
+language = "auto"
+# Leave empty to use [api].model, or specify a vision model on the same endpoint.
+vision_model = ""
+# Set true ONLY to consent to sending screenshots to that endpoint automatically
+# when Windows OCR fails or finds no text.
+auto_fallback_to_vision = false
+
 [ui]
 # "auto" follows the Windows UI language. Use "zh-CN" for Simplified Chinese or "en" for English.
 ui_language = "auto"
@@ -69,6 +83,8 @@ idiomatic = "Ctrl+Alt+E"
 formal = "Ctrl+Alt+F"
 polish = "Ctrl+Alt+G"
 undo = "Ctrl+Alt+Z"
+# Leave empty ("") to disable the screenshot shortcut.
+screenshot_ocr = "Ctrl+Alt+Q"
 # Independent of the Write tab. Keep "en" for the original English prompts.
 # Use "same" to keep the input language, or a target such as "zh-CN", "ja" or "French".
 output_language = "en"

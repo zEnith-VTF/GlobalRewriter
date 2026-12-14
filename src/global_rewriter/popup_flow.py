@@ -75,6 +75,7 @@ class PopupFlow:
             is_editable=ctx.is_editable,
             anchor_phys_x=anchor_x,
             anchor_phys_y=anchor_y,
+            ocr=ctx.gesture == "ocr",
         )
         app._hooks.popup_visible = True
         app._start_popup_generation(
@@ -158,7 +159,7 @@ class PopupFlow:
         if changed:
             save_state(app._state, app._state_path)
 
-        use_word_lookup = prefer_word_lookup or (
+        use_word_lookup = prefer_word_lookup or ctx.gesture == "ocr" or (
             ctx.gesture == "double_click"
             and not ctx.is_editable
             and ctx.process_name in app._config.floating_icon.double_click_translate_processes
@@ -172,7 +173,8 @@ class PopupFlow:
             definitions = dictionary_language(app._config.ui.dictionary_language)
             if (
                 app._config.dictionary.offline_enabled and is_single_english_word(ctx.text)
-                and target_id(target_lang) in (AUTO_TARGET_OPTION, definitions)
+                and (target_id(target_lang) in (AUTO_TARGET_OPTION, definitions)
+                     or (ctx.gesture == "ocr" and prefer_word_lookup))
             ):
                 app._offline_entry = app._offline_dict.lookup(ctx.text)
             if entry := app._offline_entry:
@@ -320,12 +322,14 @@ class PopupFlow:
         app._last_popup_had_key_error = show_key_btn
         app._popup.show_error(message, show_key_button=show_key_btn)
 
-    def copy_text(self, app: AppController, text: str) -> None:
+    def copy_text(self, app: AppController, text: str) -> bool:
         try:
             # Explicit user Copy SHOULD appear in Windows Clipboard History (Win+V).
             app._clipboard.write_text(text, exclude_from_history=False)
+            return True
         except Exception:
             app._tray.notify(APP_NAME, tr("copy_error"), is_error=True)
+            return False
 
     def close(self, app: AppController) -> None:
         app._hooks.popup_visible = False
