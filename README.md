@@ -167,13 +167,13 @@ The [measurement script](scripts/measure_footprint.ps1) uses an isolated profile
 <a id="source"></a>
 ## Run from source, test and reproduce
 
-Use Windows 11, Python 3.11+ and PowerShell. Start from the revision you want to evaluate.
+Use Windows 11, Python 3.11 x64 and PowerShell to reproduce the locked environment. Start from the revision you want to evaluate.
 
 ```powershell
 git clone https://github.com/zEnith-VTF/GlobalRewriter.git
 cd GlobalRewriter
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock --only-binary=:all:
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
@@ -181,8 +181,10 @@ $env:PYTHONPATH = "src"
 Exit from the tray first. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. Version 1.1.0 passed **147 tests** including Windows integration tests.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:
 .\.venv\Scripts\python.exe -m pytest -v -W error
+$env:PYTHONHASHSEED = "0"
+$env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
 .\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm GlobalRewriter.spec
 .\scripts\measure_footprint.ps1
 ```

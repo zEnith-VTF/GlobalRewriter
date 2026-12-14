@@ -167,13 +167,13 @@ gh attestation verify .\GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
 <a id="source"></a>
 ## 从源码运行、测试与复现
 
-使用 Windows 11、Python 3.11+ 与 PowerShell。请先检出希望评估的源码版本。
+使用 Windows 11、Python 3.11 x64 和 PowerShell 复现锁定的依赖环境。请先检出希望评估的源码版本。
 
 ```powershell
 git clone https://github.com/zEnith-VTF/GlobalRewriter.git
 cd GlobalRewriter
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock --only-binary=:all:
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
@@ -181,8 +181,10 @@ $env:PYTHONPATH = "src"
 先从托盘退出程序。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。v1.1.0 通过 **147 项测试**，包含 Windows 集成测试。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:
 .\.venv\Scripts\python.exe -m pytest -v -W error
+$env:PYTHONHASHSEED = "0"
+$env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
 .\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm GlobalRewriter.spec
 .\scripts\measure_footprint.ps1
 ```
