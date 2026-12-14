@@ -193,6 +193,16 @@ class HotkeyConfig:
     polish: str = "Ctrl+Alt+G"
     undo: str = "Ctrl+Alt+Z"
     output_language: str = "en"
+    screenshot_ocr: str = "Ctrl+Alt+Q"
+
+
+@dataclass(frozen=True)
+class OcrConfig:
+    enabled: bool = True
+    engine: str = "windows"
+    language: str = "auto"
+    vision_model: str = ""
+    auto_fallback_to_vision: bool = False
 
 
 @dataclass(frozen=True)
@@ -241,6 +251,7 @@ class AppConfig:
     has_plaintext_api_key: bool = False
     plaintext_nonempty: bool = False
     loaded_from_disk: bool = field(default=True, compare=False)
+    ocr: OcrConfig = field(default_factory=OcrConfig)
 
 
 @dataclass
@@ -322,7 +333,14 @@ def _render_fallback_toml() -> str:
         'formal = "Ctrl+Alt+F"\n'
         'polish = "Ctrl+Alt+G"\n'
         'undo = "Ctrl+Alt+Z"\n'
+        'screenshot_ocr = "Ctrl+Alt+Q"\n'
         'output_language = "en"\n\n'
+        "[ocr]\n"
+        "enabled = true\n"
+        'engine = "windows"\n'
+        'language = "auto"\n'
+        'vision_model = ""\n'
+        "auto_fallback_to_vision = false\n\n"
         "[translation]\n"
         f"target_languages = [{langs}]\n\n"
         "[prompts]\n"
@@ -398,6 +416,29 @@ def _as_lower_set(val: Any, default: tuple[str, ...]) -> frozenset[str]:
 
 def _language_option(value: Any) -> str:
     return value if value in LANGUAGES else "auto"
+
+
+# BCP 47 language, optional script/region, variants, extensions and private use.
+# Whether a matching OCR pack is installed is checked only at recognition time.
+_OCR_LANGUAGE = re.compile(
+    r"[a-z]{2,3}(?:-[a-z]{3}){0,3}(?:-[a-z]{4})?(?:-[a-z]{2}|-[0-9]{3})?"
+    r"(?:-(?:[a-z0-9]{5,8}|[0-9][a-z0-9]{3}))*"
+    r"(?:-[0-9a-wy-z](?:-[a-z0-9]{2,8})+)*(?:-x(?:-[a-z0-9]{1,8})+)?",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _ocr_config(raw: Any) -> OcrConfig:
+    if not isinstance(raw, dict):
+        return OcrConfig()
+    language = _as_str(raw.get("language"), "auto")
+    return OcrConfig(
+        enabled=_as_bool(raw.get("enabled"), True),
+        engine="vision" if raw.get("engine") == "vision" else "windows",
+        language=language if _OCR_LANGUAGE.fullmatch(language) else "auto",
+        vision_model=_as_optional_str(raw.get("vision_model"), ""),
+        auto_fallback_to_vision=raw.get("auto_fallback_to_vision") is True,
+    )
 
 
 def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
@@ -478,6 +519,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         formal=_as_str(hk_raw.get("formal"), HotkeyConfig.formal),
         polish=_as_str(hk_raw.get("polish"), HotkeyConfig.polish),
         undo=_as_str(hk_raw.get("undo"), HotkeyConfig.undo),
+        screenshot_ocr=_as_optional_str(hk_raw.get("screenshot_ocr"), HotkeyConfig.screenshot_ocr),
         output_language=write_language_id(hk_raw.get("output_language"), fallback="en"),
     )
 
@@ -515,6 +557,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
             api=api_cfg,
             floating_icon=fi_cfg,
             hotkeys=hk_cfg,
+            ocr=_ocr_config(data.get("ocr")),
             translation=tr_cfg,
             prompts=pr_cfg,
             ui=ui_cfg,
@@ -634,6 +677,20 @@ def update_api_settings_in_config(
         sections["dictionary"] = {"offline_enabled": "true" if offline_enabled else "false"}
     if ui_language is not None or dictionary_language is not None:
         sections["ui"] = _ui_updates(ui_language, dictionary_language)
+    return _update_sections(config_path, sections)
+
+
+def update_ocr_settings_in_config(
+    ocr: OcrConfig,
+    config_path: Path | None = None,
+    *,
+    screenshot_ocr: str | None = None,
+) -> Path:
+    """Persist OCR preferences and an optional shortcut in one checked replacement."""
+    settings = _ocr_config(asdict(ocr))
+    sections = {"ocr": {key: json.dumps(value, ensure_ascii=False) for key, value in asdict(settings).items()}}
+    if screenshot_ocr is not None:
+        sections["hotkeys"] = {"screenshot_ocr": json.dumps(screenshot_ocr.strip(), ensure_ascii=False)}
     return _update_sections(config_path, sections)
 
 

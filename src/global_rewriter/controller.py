@@ -64,6 +64,7 @@ class AppController(QObject):
     _sig_dismiss = pyqtSignal(str)
     _sig_popup_outside_click = pyqtSignal()
     _sig_hotkey = pyqtSignal(str)
+    screenshot_ocr_requested = pyqtSignal()
     _sig_probe_ready = pyqtSignal(int, object)
     _sig_stream_chunk = pyqtSignal(int, str)
     _sig_stream_done = pyqtSignal(int, str, float, object)
@@ -280,12 +281,15 @@ class AppController(QObject):
 
     def _hotkey_map(self) -> dict[str, str]:
         hk = self._config.hotkeys
-        return {
+        shortcuts = {
             "idiomatic": hk.idiomatic,
             "formal": hk.formal,
             "polish": hk.polish,
             "undo": hk.undo,
         }
+        if self._config.ocr.enabled and hk.screenshot_ocr:
+            shortcuts["screenshot_ocr"] = hk.screenshot_ocr
+        return shortcuts
 
     def _is_point_in_own_ui(self, phys_x: int, phys_y: int) -> bool:
         return is_point_on_own_process_window(phys_x, phys_y, self._own_pid)
@@ -390,6 +394,10 @@ class AppController(QObject):
         self._rewrite_flow.replace_from_popup(self, replacement_text)
 
     def _on_hotkey_main(self, action: str) -> None:
+        if action == "screenshot_ocr":
+            if not self._paused and self._config.ocr.enabled and self._config.hotkeys.screenshot_ocr:
+                self.screenshot_ocr_requested.emit()
+            return
         self._rewrite_flow.on_hotkey(self, action)
 
     def trigger_hotkey_rewrite_async(self, mode: str) -> bool:

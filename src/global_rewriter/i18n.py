@@ -299,6 +299,28 @@ _COPY = {
         "Could not save vocabulary. Check the file version and write permissions.",
     ),
     "added": ("收藏时间：{date}", "Saved on {date}"),
+    "ocr_windows": ("正在使用 Windows 离线识别…", "Reading text offline with Windows…"),
+    "ocr_vision": ("正在使用视觉模型识别…", "Reading text with the vision model…"),
+    "ocr_no_language_pack": (
+        "Windows 未安装可用的 OCR 语言包。请在语言设置中安装，或选择视觉模型。",
+        "Install an OCR pack in Windows language settings or choose a vision model.",
+    ),
+    "ocr_language_missing": (
+        "Windows 缺少 {language} OCR 语言包。请在语言设置中安装，或选择视觉模型。",
+        "Install the {language} OCR pack in Windows language settings or choose a vision model.",
+    ),
+    "ocr_no_text": ("未识别到文字，请重新选择清晰的文字区域。", "No text found. Select a clearer area."),
+    "ocr_vision_unsupported": (
+        "当前模型不支持图片输入，请更换视觉模型。",
+        "This model cannot read images. Choose a model with vision support.",
+    ),
+    "ocr_vision_disabled": (
+        "尚未启用视觉识别，未发送截图。",
+        "Vision OCR is disabled. No image was sent.",
+    ),
+    "ocr_disabled": ("截屏识别已关闭。", "Screenshot OCR is disabled."),
+    "ocr_cancelled": ("已取消截屏识别。", "Screenshot OCR cancelled."),
+    "ocr_engine_unavailable": ("无法识别此图片，请检查识别引擎和图片。", "Check the OCR engine and image."),
     "auth": (
         "API 认证失败 ({status})，请检查 API Key 或权限。",
         "Authentication failed ({status}). Check your API key and permissions.",
