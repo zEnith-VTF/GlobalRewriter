@@ -50,7 +50,15 @@ jobs:
                   raise ValueError(f"Expected a YAML mapping in {path}")
 
       - name: Run tests with coverage
-        run: pytest -v -W error --cov=global_rewriter --cov-report=term-missing --cov-report=xml
+        run: pytest -v -W error --cov=global_rewriter --cov-report=term-missing --cov-report=xml --cov-fail-under=83
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-windows-py311
+          path: coverage.xml
+          if-no-files-found: error
 
   build-smoke-windows:
     runs-on: windows-latest
