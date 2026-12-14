@@ -57,6 +57,7 @@ MOD_NOREPEAT = 0x4000
 
 # Virtual keys
 VK_SHIFT = 0x10
+VK_ESCAPE = 0x1B
 VK_CONTROL = 0x11
 VK_MENU = 0x12
 VK_LSHIFT = 0xA0
@@ -609,6 +610,7 @@ class InputHookService:
         # Atomic-ish flags read inside hook callbacks (zero lock contention!)
         self.selection_enabled: bool = True
         self.icon_visible: bool = False
+        self.ocr_active = False
         self.popup_visible: bool = False
         self.paused: bool = False
 
@@ -767,14 +769,15 @@ class InputHookService:
         return user32.CallNextHookEx(self._mouse_hook, nCode, wParam, lParam)
 
     def _kbd_proc(self, nCode: int, wParam: int, lParam: int) -> int:
-        # Fast-path: single boolean check when floating icon isn't shown (99.9% of time).
-        if nCode >= 0 and self.icon_visible and wParam in (WM_KEYDOWN, WM_SYSKEYDOWN) and lParam:
+        if nCode >= 0 and (self.icon_visible or self.ocr_active) and wParam in (WM_KEYDOWN, WM_SYSKEYDOWN) and lParam:
             try:
                 info = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
                 if info.dwExtraInfo != OUR_SYNTHETIC_EXTRA_INFO:
                     vk = int(info.vkCode)
                     # Don't dismiss on bare Alt/Shift press used to trigger selection.
-                    if vk not in (VK_MENU, VK_LMENU, VK_RMENU, VK_SHIFT, VK_LSHIFT, VK_RSHIFT):
+                    if self.ocr_active and vk == VK_ESCAPE:
+                        self._on_dismiss("ocr_cancel")
+                    elif self.icon_visible and vk not in (VK_MENU, VK_LMENU, VK_RMENU, VK_SHIFT, VK_LSHIFT, VK_RSHIFT):
                         self._on_dismiss("key")
             except Exception:
                 pass

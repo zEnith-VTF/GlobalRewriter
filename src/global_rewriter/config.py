@@ -663,6 +663,7 @@ def update_api_settings_in_config(
     offline_enabled: bool | None = None,
     ui_language: str | None = None,
     dictionary_language: str | None = None,
+    ocr: OcrConfig | None = None,
 ) -> Path:
     """Save the dialog in a single atomic replacement, including optional UI settings."""
     updates = {
@@ -677,6 +678,8 @@ def update_api_settings_in_config(
         sections["dictionary"] = {"offline_enabled": "true" if offline_enabled else "false"}
     if ui_language is not None or dictionary_language is not None:
         sections["ui"] = _ui_updates(ui_language, dictionary_language)
+    if ocr is not None:
+        return update_ocr_settings_in_config(ocr, config_path, _sections=sections)
     return _update_sections(config_path, sections)
 
 
@@ -685,10 +688,12 @@ def update_ocr_settings_in_config(
     config_path: Path | None = None,
     *,
     screenshot_ocr: str | None = None,
+    _sections: dict[str, dict[str, str]] | None = None,
 ) -> Path:
     """Persist OCR preferences and an optional shortcut in one checked replacement."""
     settings = _ocr_config(asdict(ocr))
-    sections = {"ocr": {key: json.dumps(value, ensure_ascii=False) for key, value in asdict(settings).items()}}
+    sections = dict(_sections or {})
+    sections["ocr"] = {key: json.dumps(value, ensure_ascii=False) for key, value in asdict(settings).items()}
     if screenshot_ocr is not None:
         sections["hotkeys"] = {"screenshot_ocr": json.dumps(screenshot_ocr.strip(), ensure_ascii=False)}
     return _update_sections(config_path, sections)

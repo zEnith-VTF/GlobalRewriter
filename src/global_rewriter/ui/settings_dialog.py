@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PyQt5.QtCore import QSignalBlocker, QPointF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen
@@ -26,10 +26,11 @@ from PyQt5.QtWidgets import (
 
 
 from global_rewriter import APP_NAME
-from global_rewriter.config import ApiConfig, DictionaryConfig, UiConfig
+from global_rewriter.config import ApiConfig, DictionaryConfig, OcrConfig, UiConfig
 from global_rewriter.ecdict_store import ECDictStore
 from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
+from global_rewriter.ocr_engine import WindowsOcrEngine
 from global_rewriter.secrets_store import (
     ENV_VAR_NAME,
     delete_api_key,
@@ -205,9 +206,12 @@ class SettingsDialog(QDialog):
         self, api_config: ApiConfig, parent=None, *, ui_config: UiConfig | None = None,
         local_api_key: str | None = None,
         dictionary_config: DictionaryConfig | None = None, offline_store: ECDictStore | None = None,
+        ocr_config: OcrConfig | None = None, ocr_shortcut: str = "Ctrl+Alt+Q",
     ) -> None:
         super().__init__(parent)
         self._initial_cfg = api_config
+        self.result_ocr = ocr_config or OcrConfig()
+        self._ocr_shortcut = ocr_shortcut
         self.result_local_api_key = local_api_key if is_loopback_url(api_config.base_url) else None
         self._initial_ui = ui_config or UiConfig(ui_language=language_events.preference)
         self.result_ui_language = self._initial_ui.ui_language
@@ -340,6 +344,35 @@ class SettingsDialog(QDialog):
         self._online_pronunciation = QCheckBox(self)
         form.addRow(self._online_pronunciation)
 
+        self._ocr_enabled = QCheckBox(self)
+        self._ocr_enabled.setChecked(self.result_ocr.enabled)
+        form.addRow(self._ocr_enabled)
+        self._ocr_engine = _DarkChevronCombo(self)
+        for engine in ("windows", "vision"):
+            self._ocr_engine.addItem("", engine)
+        self._ocr_engine.setCurrentIndex(self._ocr_engine.findData(self.result_ocr.engine))
+        add_row("ocr_engine", self._ocr_engine)
+        self._ocr_language = _DarkChevronCombo(self)
+        self._ocr_language.addItem("", "auto")
+        for tag in dict.fromkeys((*WindowsOcrEngine.available_languages(), self.result_ocr.language)):
+            if tag != "auto":
+                self._ocr_language.addItem(tag, tag)
+        self._ocr_language.setCurrentIndex(self._ocr_language.findData(self.result_ocr.language))
+        add_row("ocr_language", self._ocr_language)
+        self._ocr_model = QLineEdit(self.result_ocr.vision_model, self)
+        add_row("ocr_model", self._ocr_model)
+        self._ocr_fallback = QCheckBox(self)
+        self._ocr_fallback.setChecked(self.result_ocr.auto_fallback_to_vision)
+        form.addRow(self._ocr_fallback)
+        self._ocr_privacy = QLabel(self)
+        self._ocr_privacy.setWordWrap(True)
+        self._ocr_privacy.setObjectName("SubHint")
+        form.addRow(self._ocr_privacy)
+        self._ocr_enabled.toggled.connect(self._sync_ocr)
+        self._ocr_engine.currentIndexChanged.connect(self._sync_ocr)
+        self._ocr_fallback.toggled.connect(self._sync_ocr)
+        self._sync_ocr()
+
         self._scroll = QScrollArea(self)
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
@@ -398,6 +431,15 @@ class SettingsDialog(QDialog):
         footer.addWidget(self._cancel_btn)
         footer.addWidget(self._save_btn)
         root.addLayout(footer)
+
+    def _sync_ocr(self) -> None:
+        enabled = self._ocr_enabled.isChecked()
+        vision = self._ocr_engine.currentData() == "vision"
+        self._ocr_engine.setEnabled(enabled)
+        self._ocr_model.setEnabled(enabled)
+        self._ocr_language.setEnabled(enabled and not vision)
+        self._ocr_fallback.setEnabled(enabled and not vision)
+        self._ocr_privacy.setVisible(enabled and (vision or self._ocr_fallback.isChecked()))
 
     def _pack_busy_changed(self, busy: bool) -> None:
         self._save_btn.setEnabled(not busy)
@@ -479,6 +521,14 @@ class SettingsDialog(QDialog):
         self._proxy_edit.setPlaceholderText(tr("proxy_hint"))
         self._online_pronunciation.setText(tr("online"))
         self._online_pronunciation.setToolTip(tr("online_tip"))
+        shortcut = "   " + self._ocr_shortcut.replace("&", "&&") if self._ocr_shortcut else ""
+        self._ocr_enabled.setText(tr("ocr_enabled") + shortcut)
+        self._ocr_engine.setItemText(0, tr("ocr_local"))
+        self._ocr_engine.setItemText(1, tr("ocr_remote"))
+        self._ocr_language.setItemText(0, tr("ocr_auto"))
+        self._ocr_model.setPlaceholderText(tr("ocr_placeholder"))
+        self._ocr_fallback.setText(tr("ocr_fallback"))
+        self._ocr_privacy.setText(tr("ocr_privacy"))
         self._test_btn.setText(tr("test"))
         self._status_label.setText(render(self._status_message))
         self._open_cfg_btn.setText(tr("advanced"))
@@ -651,6 +701,14 @@ class SettingsDialog(QDialog):
         self.result_proxy = proxy
         self.result_online_pronunciation = self._online_pronunciation.isChecked()
         self.result_offline_enabled = self._dictionary_panel.enabled.isChecked()
+        self.result_ocr = replace(
+            self.result_ocr,
+            enabled=self._ocr_enabled.isChecked(),
+            engine=self._ocr_engine.currentData(),
+            language=self._ocr_language.currentData(),
+            vision_model=self._ocr_model.text().strip(),
+            auto_fallback_to_vision=self._ocr_fallback.isChecked(),
+        )
         self.result_ui_language = self._ui_language_combo.currentData()
         self.result_dictionary_language = self._dictionary_language_combo.currentData()
         self.accept()

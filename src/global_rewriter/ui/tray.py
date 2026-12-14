@@ -257,6 +257,7 @@ class TrayManager(QObject):
     reload_config_requested = pyqtSignal()
     language_requested = pyqtSignal(str)
     open_settings_requested = pyqtSignal()
+    screenshot_ocr_requested = pyqtSignal()
     set_api_key_requested = pyqtSignal()
     export_vocab_requested = pyqtSignal()
     export_diagnostics_requested = pyqtSignal()
@@ -318,6 +319,10 @@ class TrayManager(QObject):
         )
 
         # 2. Floating Icon toggles
+        self._ocr_shortcut = ""
+        self._ocr_enabled = True
+        self._ocr_action = self._menu.addAction("")
+        self._ocr_action.triggered.connect(self.screenshot_ocr_requested.emit)
         self._floating_action = QAction(tr("float"), self._menu)
         self._floating_action.setCheckable(True)
         self._floating_action.setChecked(floating_enabled)
@@ -392,6 +397,12 @@ class TrayManager(QObject):
         else:
             logging.getLogger(__name__).info("Tray initialized visible=%s", self._tray.isVisible())
 
+    def set_ocr(self, enabled: bool, shortcut: str) -> None:
+        self._ocr_enabled = enabled
+        self._ocr_shortcut = shortcut
+        self._ocr_action.setEnabled(enabled and not self._pause_action.isChecked())
+        self._ocr_action.setText(tr("ocr_menu") + ("\t" + shortcut.replace("&", "&&") if shortcut else ""))
+
     def set_hotkey_language(self, language: str) -> None:
         self._hotkey_language = language
         self.retranslate()
@@ -408,6 +419,7 @@ class TrayManager(QObject):
         for mode, action in self._mode_actions.items():
             action.setText(tr(MODE_LABELS[mode] if english else f"tone_{mode}"))
         self._floating_action.setText(tr("float"))
+        self.set_ocr(self._ocr_enabled, self._ocr_shortcut)
         self._alt_only_action.setText(tr("alt"))
         self._dbl_translate_action.setText(tr("double"))
         self._pause_action.setText(tr("resume" if self._pause_action.isChecked() else "pause"))
@@ -422,6 +434,7 @@ class TrayManager(QObject):
         self.set_status(self._status)
 
     def _on_pause_toggled(self, paused: bool) -> None:
+        self._ocr_action.setEnabled(self._ocr_enabled and not paused)
         self._pause_action.setText(tr("resume" if paused else "pause"))
         self.set_status("paused" if paused else "idle")
         self.paused_toggled.emit(paused)

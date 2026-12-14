@@ -197,6 +197,24 @@ def add_options(
     window._source_preview.hide()
 
 
+def add_ocr_actions(window: PopupWindow, root_layout: QVBoxLayout) -> None:
+    window._ocr_row = QWidget(window)
+    row = QHBoxLayout(window._ocr_row)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(6)
+    window._ocr_copy_btn = QPushButton(window._ocr_row)
+    window._ocr_vision_btn = QPushButton(window._ocr_row)
+    for button in (window._ocr_copy_btn, window._ocr_vision_btn):
+        button.setObjectName("MiniPillBtn")
+        button.setCursor(Qt.PointingHandCursor)
+        row.addWidget(button)
+    row.addStretch()
+    window._ocr_copy_btn.clicked.connect(window.copy_ocr_requested.emit)
+    window._ocr_vision_btn.clicked.connect(window.vision_ocr_requested.emit)
+    window._ocr_row.hide()
+    root_layout.addWidget(window._ocr_row)
+
+
 def add_output(window: PopupWindow, root_layout: QVBoxLayout) -> None:
     # --- Error banner (hidden by default) ---
     window._error_banner = QFrame(window)

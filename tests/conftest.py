@@ -13,11 +13,18 @@ from global_rewriter.logging_setup import clear_registered_secrets
 @pytest.fixture(autouse=True)
 def isolate_desktop(monkeypatch):
     """Keep Windows QPA metrics and logical Qt visibility, but never map a top-level window."""
-    from global_rewriter.ui import floating_icon, status_pill
+    from global_rewriter.ui import floating_icon, screenshot_overlay, status_pill
     from global_rewriter.ui.popup import window
 
     def noop(*args, **kwargs):
         pass
+
+    def forbidden_capture(*args):
+        pytest.fail("Inject a synthetic QImage instead of capturing the desktop")
+
+    monkeypatch.setattr(screenshot_overlay, "_bitblt", forbidden_capture)
+    monkeypatch.setattr(screenshot_overlay, "_place_overlay", noop)
+    monkeypatch.setattr(screenshot_overlay, "get_cursor_physical_pos", lambda: (0, 0))
 
     for method in ("show", "hide", "showMessage", "setVisible"):
         monkeypatch.setattr(QSystemTrayIcon, method, noop)

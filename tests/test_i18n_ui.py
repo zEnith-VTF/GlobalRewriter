@@ -679,3 +679,51 @@ def test_pack_download_can_cancel_without_installing(app, ctrl, monkeypatch):
     assert not panel.store.path.exists()
     assert panel.status.text() == i18n.tr("cancelled")
     dialog.close()
+
+
+def test_ocr_actions_and_settings_fit_default_windows_in_both_languages(ctrl, app, monkeypatch):
+    monkeypatch.setattr(settings_dialog.WindowsOcrEngine, "available_languages", lambda: ("en-US", "zh-Hans-CN"))
+    settings = SettingsDialog(ctrl._config.api, ocr_config=ctrl._config.ocr, ocr_shortcut="Alt+Q")
+    settings.show()
+    popup = ctrl._popup
+    try:
+        settings._ocr_model.setText("qwen2.5vl")
+        settings._ocr_language.setCurrentIndex(2)
+        settings._ocr_engine.setCurrentIndex(1)
+        popup.set_ocr_actions(copy=True, vision=True)
+        popup.set_offline_card(True)
+        popup.set_context_badges(translate_direction=("dictionary", "en"))
+        popup.show_cached_result("dictionary", True, i18n.Message("dict_hit"))
+        for lang in ("en", "zh-CN"):
+            i18n.set_language(lang)
+            settle(app)
+            assert settings._ocr_language.currentData() == "zh-Hans-CN"
+            assert settings._ocr_model.text() == "qwen2.5vl" and settings._ocr_privacy.isVisible()
+            assert settings._ocr_engine.currentText() == i18n.tr("ocr_remote")
+            assert settings._ocr_language.itemText(0) == i18n.tr("ocr_auto")
+            assert "Alt+Q" in settings._ocr_enabled.text()
+            assert ctrl._tray._ocr_action.text() == i18n.tr("ocr_menu") + "\tCtrl+Alt+Q"
+            assert popup._ocr_copy_btn.text() == i18n.tr("ocr_copy")
+            assert popup._ocr_vision_btn.text() == i18n.tr("ocr_again")
+            assert popup._ocr_copy_btn.geometry().right() < popup._ocr_vision_btn.geometry().left()
+            assert settings._scroll.horizontalScrollBar().maximum() == 0
+            assert settings.height() <= 620 and settings.width() <= 700
+            check_widths(settings)
+            for tab in ("write", "translate"):
+                popup.set_active_tab(tab)
+                settle(app)
+                check_widths(popup)
+                assert popup.width() <= 430 and popup.height() <= 320
+            popup.set_ocr_actions(vision=True)
+            popup.show_error(i18n.Message("ocr_no_language_pack"))
+            settle(app)
+            assert popup._ocr_vision_btn.text() == i18n.tr("ocr_retry")
+            check_widths(popup)
+            popup.set_ocr_actions(copy=True, vision=True)
+            popup.show_cached_result("dictionary", True, i18n.Message("dict_hit"))
+        settings._ocr_engine.setCurrentIndex(0)
+        assert settings._ocr_language.isEnabled() and not settings._ocr_privacy.isVisible()
+        settings._ocr_fallback.setChecked(True)
+        assert settings._ocr_privacy.isVisible()
+    finally:
+        settings.close()

@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import QApplication, QDialog, QLineEdit, QSystemTrayIcon
 
 from global_rewriter import controller, main
 from global_rewriter.i18n import tr
-from global_rewriter.ui import floating_icon, icons, status_pill, tray
+from global_rewriter.ui import floating_icon, icons, screenshot_overlay, status_pill, tray
 from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.win32_dpi import MonitorMetrics
 
@@ -121,6 +121,9 @@ def test_real_qt_widgets_stay_off_the_desktop(app, tmp_path, monkeypatch):
         llm_client=Mock(), clipboard=Mock(), uia_worker=Mock(), start_hooks=False,
     )
     settings = SettingsDialog(instance._config.api)
+    frame = QtGui.QImage(420, 240, QtGui.QImage.Format_RGB32)
+    frame.fill(Qt.white)
+    overlay = screenshot_overlay.ScreenshotOverlay(frame, frame.rect())
     icon = instance._tray._tray
     try:
         assert isinstance(icon, QSystemTrayIcon) and not icon.isVisible()
@@ -128,14 +131,16 @@ def test_real_qt_widgets_stay_off_the_desktop(app, tmp_path, monkeypatch):
         instance._floating_icon.show_right_of_selection(120, 140)
         instance._status_pill.show_busy(100, 120, "Working")
         settings.show()
+        overlay.present()
         app.processEvents()
-        for widget in (instance._popup, instance._floating_icon, instance._status_pill, settings):
+        for widget in (instance._popup, instance._floating_icon, instance._status_pill, settings, overlay):
             assert widget.testAttribute(Qt.WA_DontShowOnScreen) and widget.isVisible()
             hwnd = int(widget.winId())
             assert not controller.user32.IsWindowVisible(ctypes.c_void_p(hwnd))
             assert controller.user32.GetForegroundWindow() != hwnd
         assert not icon.isVisible()
     finally:
+        overlay.cancel()
         settings.close()
         instance.shutdown()
 
