@@ -1,5 +1,6 @@
 """Qt interactions without a visible tray, and bootstrap tests without real hooks or timers."""
 
+import ctypes
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, call
 
@@ -12,6 +13,7 @@ from PyQt5.QtWidgets import QApplication, QDialog, QLineEdit, QSystemTrayIcon
 from global_rewriter import controller, main
 from global_rewriter.i18n import tr
 from global_rewriter.ui import floating_icon, icons, status_pill, tray
+from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.win32_dpi import MonitorMetrics
 
 
@@ -95,6 +97,47 @@ def manager(app, monkeypatch):
     yield instance
     instance.hide()
     instance._menu.close()
+
+
+def test_tray_can_be_built_without_showing(manager, monkeypatch):
+    manager._tray.show.assert_called_once_with()
+    icon = Mock()
+    monkeypatch.setattr(tray, "QSystemTrayIcon", Mock(return_value=icon))
+    hidden = tray.TrayManager("idiomatic", True, False, False, show_tray=False)
+    icon.show.assert_not_called()
+    icon.setContextMenu.assert_called_once_with(hidden._menu)
+    requested = Mock()
+    hidden.export_vocab_requested.connect(requested)
+    hidden._export_vocab_action.trigger()
+    requested.assert_called_once_with()
+    hidden.hide()
+    hidden._menu.close()
+
+
+def test_real_qt_widgets_stay_off_the_desktop(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(controller, "is_autostart_enabled", lambda: False)
+    instance = controller.AppController(
+        config_path=tmp_path / "config.toml", state_path=tmp_path / "state.json",
+        llm_client=Mock(), clipboard=Mock(), uia_worker=Mock(), start_hooks=False,
+    )
+    settings = SettingsDialog(instance._config.api)
+    icon = instance._tray._tray
+    try:
+        assert isinstance(icon, QSystemTrayIcon) and not icon.isVisible()
+        instance._popup.open_for_selection("running", False, 100, 120)
+        instance._floating_icon.show_right_of_selection(120, 140)
+        instance._status_pill.show_busy(100, 120, "Working")
+        settings.show()
+        app.processEvents()
+        for widget in (instance._popup, instance._floating_icon, instance._status_pill, settings):
+            assert widget.testAttribute(Qt.WA_DontShowOnScreen) and widget.isVisible()
+            hwnd = int(widget.winId())
+            assert not controller.user32.IsWindowVisible(ctypes.c_void_p(hwnd))
+            assert controller.user32.GetForegroundWindow() != hwnd
+        assert not icon.isVisible()
+    finally:
+        settings.close()
+        instance.shutdown()
 
 
 def test_pause_resume_modes_and_status(manager):
@@ -244,6 +287,7 @@ def diagnostic_controller(app, tmp_path, monkeypatch):
             uia_worker=Mock(),
             start_hooks=start_hooks,
             measure_footprint=True,
+            show_tray=start_hooks,
         )
 
     return create
@@ -259,8 +303,10 @@ def test_diagnostic_controller_skips_credentials_startup_and_hotkeys(diagnostic_
         assert hooks.paused and not instance._tray._menu.isEnabled()
         if start_hooks:
             hooks.start.assert_called_once_with({})
+            instance._tray._tray.show.assert_called_once_with()
         else:
             hooks.start.assert_not_called()
+            instance._tray._tray.show.assert_not_called()
     finally:
         instance.shutdown()
     hooks.stop.assert_called_once_with()
@@ -294,7 +340,7 @@ def test_diagnostic_modes_isolate_mutex_and_schedule_clean_exit(startup, tmp_pat
     main.sys.argv.append(flag)
     assert main.main() == 0
     main.kernel32.CreateMutexW.assert_called_once_with(None, False, main.MUTEX_NAME + suffix)
-    controller.AppController.assert_called_once_with(start_hooks=hooks, measure_footprint=True)
+    controller.AppController.assert_called_once_with(start_hooks=hooks, measure_footprint=True, show_tray=hooks)
     startup.aboutToQuit.connect.assert_called_once_with(controller.AppController.return_value.shutdown)
     QtCore.QTimer.singleShot.assert_called_once_with(delay, Qt.PreciseTimer, startup.quit)
     expected = tmp_path / "isolated" if flag == "--smoke-test" else tmp_path
@@ -306,7 +352,7 @@ def test_normal_mode_has_no_timer_and_releases_mutex_on_event_loop_failure(start
     startup.exec_.side_effect = RuntimeError("event loop")
     with pytest.raises(RuntimeError, match="event loop"):
         main.main()
-    controller.AppController.assert_called_once_with(start_hooks=True, measure_footprint=False)
+    controller.AppController.assert_called_once_with(start_hooks=True, measure_footprint=False, show_tray=True)
     QtCore.QTimer.singleShot.assert_not_called()
     main.kernel32.CloseHandle.assert_called_once_with(42)
 

@@ -1,11 +1,70 @@
-"""Keep integration tests away from the machine's credential manager."""
+"""Keep integration tests away from the user's desktop and credential manager."""
 
 from unittest.mock import Mock
 
 import pytest
+from PyQt5.QtCore import Qt
+from PyQt5.QtWidgets import QDialog, QFileDialog, QMessageBox, QSystemTrayIcon, QWidget
 
 from global_rewriter import secrets_store
 from global_rewriter.logging_setup import clear_registered_secrets
+
+
+@pytest.fixture(autouse=True)
+def isolate_desktop(monkeypatch):
+    """Keep Windows QPA metrics and logical Qt visibility, but never map a top-level window."""
+    from global_rewriter.ui import floating_icon, status_pill
+    from global_rewriter.ui.popup import window
+
+    def noop(*args, **kwargs):
+        pass
+
+    for method in ("show", "hide", "showMessage", "setVisible"):
+        monkeypatch.setattr(QSystemTrayIcon, method, noop)
+    # These aliases run before show() as well. Leave the DPI helper itself testable.
+    for module in (floating_icon, status_pill, window):
+        monkeypatch.setattr(module, "set_window_physical_position", noop)
+    for module in (floating_icon, status_pill):
+        monkeypatch.setattr(module, "apply_non_activating_topmost_style", noop)
+
+    def hidden_show(method):
+        def wrapped(widget, *args, **kwargs):
+            if widget.isWindow():
+                widget.setAttribute(Qt.WA_DontShowOnScreen)
+            return method(widget, *args, **kwargs)
+        return wrapped
+
+    def no_activation(method):
+        def wrapped(widget):
+            if not widget.testAttribute(Qt.WA_DontShowOnScreen):
+                return method(widget)
+        return wrapped
+
+    monkeypatch.setattr(QWidget, "show", hidden_show(QWidget.show))
+    # Keep QDialog's virtual setVisible implementation: it exits the modal event loop on hide.
+    monkeypatch.setattr(QDialog, "setVisible", hidden_show(QDialog.setVisible))
+    monkeypatch.setattr(QWidget, "setVisible", hidden_show(QWidget.setVisible))
+    monkeypatch.setattr(QDialog, "exec_", hidden_show(QDialog.exec_))
+    for method in ("activateWindow", "raise_"):
+        monkeypatch.setattr(QWidget, method, no_activation(getattr(QWidget, method)))
+
+    # Fail at teardown rather than raising through a C++ slot or blocking on a native dialog.
+    unexpected = []
+
+    def cancel_message(*args, **kwargs):
+        unexpected.append("QMessageBox")
+        return QMessageBox.Cancel
+
+    def cancel_file(*args, **kwargs):
+        unexpected.append("QFileDialog")
+        return "", ""
+
+    for method in ("exec_", "critical", "information", "question", "warning"):
+        monkeypatch.setattr(QMessageBox, method, cancel_message)
+    for method in ("getOpenFileName", "getSaveFileName"):
+        monkeypatch.setattr(QFileDialog, method, cancel_file)
+    yield
+    assert not unexpected, f"Mock the expected modal dialog in this test: {unexpected}"
 
 
 @pytest.fixture(autouse=True)

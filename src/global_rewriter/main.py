@@ -108,7 +108,7 @@ def _run_qt(smoke: bool, measure: bool, log_path) -> int:
 
     from global_rewriter.controller import AppController
 
-    controller = AppController(start_hooks=not smoke, measure_footprint=measure or smoke)
+    controller = AppController(start_hooks=not smoke, measure_footprint=measure or smoke, show_tray=not smoke)
     app.aboutToQuit.connect(controller.shutdown)
     gc.collect()
 

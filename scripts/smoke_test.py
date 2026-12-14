@@ -35,9 +35,11 @@ def main() -> None:
     if len(logs) != 1:
         raise RuntimeError("Expected a single isolated startup log")
     log = logs[0].read_text(encoding="utf-8")
+    if "Tray initialized visible=False" not in log:
+        raise RuntimeError("Expected a fully initialized hidden system tray icon")
     if not re.search(r"Smoke test ready GUI PID=\d+.*Application shut down cleanly", log, re.S):
         raise RuntimeError("Missing Qt readiness or clean shutdown marker")
-    print("--smoke-test: exit 0, Qt ready, application shut down cleanly")
+    print("--smoke-test: exit 0, Qt ready, tray hidden, application shut down cleanly")
 
 
 if __name__ == "__main__":

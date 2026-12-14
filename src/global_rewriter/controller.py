@@ -80,6 +80,7 @@ class AppController(QObject):
         uia_worker: UIAutomationWorker | None = None,
         start_hooks: bool = True,
         measure_footprint: bool = False,
+        show_tray: bool = True,
     ) -> None:
         super().__init__()
         self._config_path = config_path or get_config_path()
@@ -139,6 +140,7 @@ class AppController(QObject):
             alt_only=self.alt_only,
             autostart_enabled=False if measure_footprint else is_autostart_enabled(),
             double_click_translate=self.double_click_auto_translate,
+            show_tray=show_tray,
         )
         self._tray.language_requested.connect(self._on_language_requested)
         self._tray.set_vocab_count(self._dict_store.favorite_count())

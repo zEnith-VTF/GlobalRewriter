@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt5.QtCore import QObject, Qt, pyqtSignal
 from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
@@ -267,6 +269,7 @@ class TrayManager(QObject):
         alt_only: bool,
         autostart_enabled: bool,
         double_click_translate: bool = True,
+        show_tray: bool = True,
     ) -> None:
         super().__init__()
         self._icons = {
@@ -381,7 +384,10 @@ class TrayManager(QObject):
         self.retranslate()
         language_events.changed.connect(self.retranslate)
         self._tray.setContextMenu(self._menu)
-        self._tray.show()
+        if show_tray:
+            self._tray.show()
+        else:
+            logging.getLogger(__name__).info("Tray initialized visible=%s", self._tray.isVisible())
 
     def retranslate(self) -> None:
         self._language_menu.setTitle(tr("language"))
