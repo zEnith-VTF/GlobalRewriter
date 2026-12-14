@@ -78,8 +78,9 @@ def check_files(root, version, digest, date):
     assert pattern.findall("\n".join([*decoys, f"{SHA256}  GlobalRewriter.exe"])) == [SHA256]
 
 
-def test_published_manifests_match_cli_and_app_version(tmp_path):
-    assert __version__ == VERSION
+def test_published_manifests_match_cli_and_release_checksums(tmp_path):
+    # The app can advance before the next release has a published EXE checksum.
+    assert tuple(map(int, __version__.split("."))) >= tuple(map(int, VERSION.split(".")))
     sums = tmp_path / "SHA256SUMS.txt"
     sums.write_bytes(RELEASE_SUMS.encode("ascii"))
     result = generate(tmp_path, "--checksums-file", str(sums))
