@@ -14,6 +14,8 @@ from global_rewriter import controller, main
 from global_rewriter.i18n import tr
 from global_rewriter.ui import floating_icon, icons, screenshot_overlay, status_pill, tray
 from global_rewriter.ui.settings_dialog import SettingsDialog
+from global_rewriter.ui.update_dialog import UpdateDialog
+from global_rewriter.update_checker import RELEASES_PAGE_URL, UpdateInfo
 from global_rewriter.win32_dpi import MonitorMetrics
 
 
@@ -124,6 +126,9 @@ def test_real_qt_widgets_stay_off_the_desktop(app, tmp_path, monkeypatch):
     frame = QtGui.QImage(420, 240, QtGui.QImage.Format_RGB32)
     frame.fill(Qt.white)
     overlay = screenshot_overlay.ScreenshotOverlay(frame, frame.rect())
+    update = UpdateDialog(
+        UpdateInfo("1.2.0", "1.3.0", True, RELEASES_PAGE_URL + "/tag/v1.3.0", "2026-12-12", "Changes"), Mock()
+    )
     icon = instance._tray._tray
     try:
         assert isinstance(icon, QSystemTrayIcon) and not icon.isVisible()
@@ -132,8 +137,9 @@ def test_real_qt_widgets_stay_off_the_desktop(app, tmp_path, monkeypatch):
         instance._status_pill.show_busy(100, 120, "Working")
         settings.show()
         overlay.present()
+        update.show()
         app.processEvents()
-        for widget in (instance._popup, instance._floating_icon, instance._status_pill, settings, overlay):
+        for widget in (instance._popup, instance._floating_icon, instance._status_pill, settings, overlay, update):
             assert widget.testAttribute(Qt.WA_DontShowOnScreen) and widget.isVisible()
             hwnd = int(widget.winId())
             assert not controller.user32.IsWindowVisible(ctypes.c_void_p(hwnd))
@@ -141,6 +147,7 @@ def test_real_qt_widgets_stay_off_the_desktop(app, tmp_path, monkeypatch):
         assert not icon.isVisible()
     finally:
         overlay.cancel()
+        update.close()
         settings.close()
         instance.shutdown()
 

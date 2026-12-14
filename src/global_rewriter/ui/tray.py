@@ -261,6 +261,7 @@ class TrayManager(QObject):
     set_api_key_requested = pyqtSignal()
     export_vocab_requested = pyqtSignal()
     export_diagnostics_requested = pyqtSignal()
+    check_updates_requested = pyqtSignal()
     autostart_toggled = pyqtSignal(bool)
     quit_requested = pyqtSignal()
 
@@ -374,6 +375,8 @@ class TrayManager(QObject):
         self._export_diagnostics_action = QAction(tr("export_diagnostics"), self._menu)
         self._export_diagnostics_action.triggered.connect(self.export_diagnostics_requested.emit)
         self._menu.addAction(self._export_diagnostics_action)
+        self._update_action = self._menu.addAction("")
+        self._update_action.triggered.connect(self.check_updates_requested.emit)
 
         self._autostart_action = QAction(tr("startup"), self._menu)
         self._autostart_action.setCheckable(True)
@@ -428,10 +431,15 @@ class TrayManager(QObject):
         self._open_cfg.setText(tr("open_config"))
         self._reload_cfg.setText(tr("reload"))
         self._export_diagnostics_action.setText(tr("export_diagnostics"))
+        self.set_update_busy(not self._update_action.isEnabled())
         self._autostart_action.setText(tr("startup"))
         self._quit_act.setText(tr("quit"))
         self.set_vocab_count(self._vocab_count)
         self.set_status(self._status)
+
+    def set_update_busy(self, busy: bool) -> None:
+        self._update_action.setEnabled(not busy)
+        self._update_action.setText(tr("update_checking" if busy else "update_menu"))
 
     def _on_pause_toggled(self, paused: bool) -> None:
         self._ocr_action.setEnabled(self._ocr_enabled and not paused)

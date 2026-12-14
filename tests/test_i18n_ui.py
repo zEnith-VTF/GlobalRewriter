@@ -727,3 +727,46 @@ def test_ocr_actions_and_settings_fit_default_windows_in_both_languages(ctrl, ap
         assert settings._ocr_privacy.isVisible()
     finally:
         settings.close()
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_update_dialog_labels_and_status_fit_after_retranslation(ctrl, app, available):
+    from global_rewriter import __version__
+    from global_rewriter.ui.update_dialog import UpdateDialog
+    from global_rewriter.update_checker import RELEASES_PAGE_URL, UpdateInfo
+
+    settings = SettingsDialog(ctrl._config.api)
+    settings.show()
+    info = UpdateInfo(
+        __version__, "1.10.0", True, RELEASES_PAGE_URL + "/tag/v1.10.0", "2026-12-10T03:00:00Z",
+        "A very long release summary\n" * 40,
+    )
+    dialog = UpdateDialog(info if available else i18n.Message("update_rate_limited"), ctrl._clipboard)
+    dialog.show()
+    try:
+        settings.set_update_status(i18n.Message("update_latest", version=__version__))
+        for lang in ("en", "zh-CN", "en"):
+            i18n.set_language(lang)
+            settle(app)
+            assert ctrl._tray._update_action.text() == i18n.tr("update_menu")
+            assert settings._update_btn.text() == i18n.tr("update_check")
+            assert settings._update_status.text() == i18n.tr("update_latest", version=__version__)
+            assert settings._version_label.text().endswith("v" + __version__)
+            assert dialog._open.text() == i18n.tr("update_open" if available else "update_browser")
+            assert dialog._later.text() == i18n.tr("update_later")
+            assert dialog._later.geometry().right() < dialog._open.geometry().left()
+            assert dialog.width() <= 520 and dialog.height() <= 370
+            if available:
+                assert dialog._version.text().strip().endswith("v1.10.0")
+                assert dialog._date.text() == i18n.tr("update_published", date="2026-12-10")
+                assert dialog._notes.toPlainText() == info.notes
+                assert dialog._copy.text() == i18n.tr("update_scoop")
+                assert dialog._copy.geometry().right() < dialog._open.geometry().left()
+                assert dialog._notes.verticalScrollBar().maximum() > 0
+            else:
+                assert dialog._feedback.text() == i18n.tr("update_rate_limited")
+            check_widths(settings)
+            check_widths(dialog)
+    finally:
+        settings.close()
+        dialog.close()

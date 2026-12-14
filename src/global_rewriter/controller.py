@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -42,6 +43,8 @@ from global_rewriter.ui.popup_window import PopupWindow
 from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.ui.status_pill import StatusPillWidget
 from global_rewriter.ui.tray import ApiKeyDialog, TrayManager, ask_plaintext_action
+from global_rewriter.ui.update_dialog import UpdateDialog
+from global_rewriter.update_checker import UpdateCheckError, UpdateInfo, check_for_updates
 from global_rewriter.win32_input import (
     InputHookService, SelectionGestureEvent, get_cursor_physical_pos, is_ime_composing,
     is_point_on_non_text_surface, is_point_on_own_process_window, restore_foreground_window,
@@ -72,6 +75,7 @@ class AppController(QObject):
     _sig_stream_error = pyqtSignal(int, str, object)
     _sig_hotkey_busy = pyqtSignal(bool, int, int, str)
     _sig_notify = pyqtSignal(object, object, bool)
+    _sig_update_ready = pyqtSignal(object, object)
 
     def __init__(
         self,
@@ -104,6 +108,10 @@ class AppController(QObject):
         self._own_pid = os.getpid()
         self._diagnostic_mode = measure_footprint
         self._paused = measure_footprint
+        self._settings_dialog: SettingsDialog | None = None
+        self._update_dialog: UpdateDialog | None = None
+        self._update_stop: threading.Event | None = None
+        self._update_from_settings = False
 
         # Resolve platform functions at call time, even when replaced after startup.
         self._selection_flow = SelectionFlow(
@@ -133,6 +141,7 @@ class AppController(QObject):
         self._sig_stream_error.connect(self._on_stream_error_main)
         self._sig_hotkey_busy.connect(self._on_hotkey_busy_main)
         self._sig_notify.connect(self._on_notify_main)
+        self._sig_update_ready.connect(self._on_update_ready)
 
         self._selection_flow.setup(self, QTimer, FloatingIconWidget)
         self._popup_flow.setup(self, PopupWindow)
@@ -163,6 +172,7 @@ class AppController(QObject):
         self._tray.set_api_key_requested.connect(self._on_set_api_key)
         self._tray.export_vocab_requested.connect(self._on_export_vocab)
         self._tray.export_diagnostics_requested.connect(self._on_export_diagnostics)
+        self._tray.check_updates_requested.connect(self._check_updates)
         self._tray.autostart_toggled.connect(self._on_autostart_toggled)
         self._tray.quit_requested.connect(self.shutdown_and_quit)
 
@@ -491,6 +501,60 @@ class AppController(QObject):
         self._config = replace(self._config, ui=ui)
         set_language(preference)
 
+    def _check_updates(self) -> None:
+        if self._diagnostic_mode or self._update_stop is not None:
+            return
+        if self._update_dialog is not None:
+            self._update_dialog.raise_()
+            return
+        stop = self._update_stop = threading.Event()
+        self._update_from_settings = self._settings_dialog is not None
+        proxy = self._config.api.proxy
+        self._tray.set_update_busy(True)
+        if self._settings_dialog is not None:
+            self._settings_dialog.set_update_status(Message("update_checking"), busy=True)
+
+        def worker() -> None:
+            try:
+                result = check_for_updates(proxy=proxy)
+            except UpdateCheckError as exc:
+                result = exc.user_message
+            except Exception:
+                result = Message("update_network")
+            if self._update_stop is stop:
+                self._sig_update_ready.emit(stop, result)
+
+        threading.Thread(target=worker, name="GlobalRewriter-Update", daemon=True).start()
+
+    def _on_update_ready(self, stop: threading.Event, result: UpdateInfo | Message) -> None:
+        if self._update_stop is not stop:
+            return
+        self._update_stop = None
+        self._tray.set_update_busy(False)
+        settings = self._settings_dialog
+        if stop.is_set():
+            if settings:
+                settings.set_update_status()
+            return
+        if isinstance(result, UpdateInfo) and not result.has_update:
+            message = Message("update_latest", version=result.current_version)
+            if settings:
+                settings.set_update_status(message)
+            else:
+                self._tray.notify(APP_NAME, render(message))
+            return
+        if settings:
+            error = isinstance(result, Message)
+            settings.set_update_status(result if error else Message("update_available"), error=error)
+        dialog = self._update_dialog = UpdateDialog(result, self._clipboard, settings)
+        dialog.finished.connect(self._update_closed)
+        dialog.show()
+
+    def _update_closed(self) -> None:
+        if self._update_dialog is not None:
+            self._update_dialog.deleteLater()
+            self._update_dialog = None
+
     def _on_open_settings(self) -> None:
         local = self._local_credential
         dlg = SettingsDialog(
@@ -503,7 +567,19 @@ class AppController(QObject):
             local_api_key=local[1] if local and local[0] == self._config.api.base_url else None,
         )
         dlg.open_config_file_requested.connect(self._on_open_config)
-        if dlg.exec_() == dlg.Accepted:
+        dlg.check_updates_requested.connect(self._check_updates)
+        self._settings_dialog = dlg
+        if self._update_stop is not None:
+            dlg.set_update_status(Message("update_checking"), busy=True)
+        try:
+            accepted = dlg.exec_() == dlg.Accepted
+        finally:
+            self._settings_dialog = None
+            if self._update_stop is not None and self._update_from_settings:
+                self._update_stop.set()
+            if self._update_dialog is not None and self._update_dialog.parent() is dlg:
+                self._update_dialog.reject()
+        if accepted:
             try:
                 update_api_settings_in_config(
                     base_url=dlg.result_base_url,
@@ -632,6 +708,11 @@ class AppController(QObject):
 
     def shutdown(self) -> None:
         """Cleanly release all hooks, COM workers, sockets, and UI handles."""
+        if self._update_stop is not None:
+            self._update_stop.set()
+            self._update_stop = None
+        if self._update_dialog is not None:
+            self._update_dialog.reject()
         self._ocr_flow.cancel()
         self._selection_timer.stop()
         self._cancel_popup_stream()

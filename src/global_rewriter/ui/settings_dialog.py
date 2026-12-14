@@ -25,7 +25,7 @@ from PyQt5.QtWidgets import (
 )
 
 
-from global_rewriter import APP_NAME
+from global_rewriter import APP_NAME, __version__
 from global_rewriter.config import ApiConfig, DictionaryConfig, OcrConfig, UiConfig
 from global_rewriter.ecdict_store import ECDictStore
 from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
@@ -201,6 +201,7 @@ class SettingsDialog(QDialog):
     _sig_models_loaded = pyqtSignal(list, object)  # models, error_msg
     _sig_test_done = pyqtSignal(bool, object)
     open_config_file_requested = pyqtSignal()
+    check_updates_requested = pyqtSignal()
 
     def __init__(
         self, api_config: ApiConfig, parent=None, *, ui_config: UiConfig | None = None,
@@ -218,6 +219,7 @@ class SettingsDialog(QDialog):
         self.result_dictionary_language = self._initial_ui.dictionary_language
         self._last_ui_preference = language_events.preference
         self._status_message = ""
+        self._update_message = ""
         self._form_labels = {}
         self._suppress_preset_sync = False
 
@@ -408,6 +410,22 @@ class SettingsDialog(QDialog):
         test_row.addWidget(self._status_label, 1)
         root.addLayout(test_row)
 
+        update_row = QHBoxLayout()
+        self._version_label = QLabel(f"{APP_NAME} v{__version__}", self)
+        self._version_label.setObjectName("SubHint")
+        self._update_btn = QPushButton(self)
+        self._update_btn.setCursor(Qt.PointingHandCursor)
+        self._update_btn.setAutoDefault(False)
+        self._update_btn.clicked.connect(self.check_updates_requested.emit)
+        self._update_status = QLabel(self)
+        self._update_status.setTextFormat(Qt.PlainText)
+        self._update_status.setObjectName("TestStatus")
+        self._update_status.setWordWrap(True)
+        update_row.addWidget(self._version_label)
+        update_row.addWidget(self._update_btn)
+        update_row.addWidget(self._update_status, 1)
+        root.addLayout(update_row)
+
         # Footer action bar
         footer = QHBoxLayout()
         footer.setSpacing(8)
@@ -431,6 +449,14 @@ class SettingsDialog(QDialog):
         footer.addWidget(self._cancel_btn)
         footer.addWidget(self._save_btn)
         root.addLayout(footer)
+
+    def set_update_status(self, message: str = "", *, busy: bool = False, error: bool = False) -> None:
+        self._update_btn.setEnabled(not busy)
+        self._update_message = message
+        self._update_status.setText(render(message))
+        self._update_status.setProperty("kind", "info" if busy else "err" if error else "ok")
+        self._update_status.style().unpolish(self._update_status)
+        self._update_status.style().polish(self._update_status)
 
     def _sync_ocr(self) -> None:
         enabled = self._ocr_enabled.isChecked()
@@ -530,6 +556,8 @@ class SettingsDialog(QDialog):
         self._ocr_fallback.setText(tr("ocr_fallback"))
         self._ocr_privacy.setText(tr("ocr_privacy"))
         self._test_btn.setText(tr("test"))
+        self._update_btn.setText(tr("update_check"))
+        self._update_status.setText(render(self._update_message))
         self._status_label.setText(render(self._status_message))
         self._open_cfg_btn.setText(tr("advanced"))
         self._cancel_btn.setText(tr("cancel"))
