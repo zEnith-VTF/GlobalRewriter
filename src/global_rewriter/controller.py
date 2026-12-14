@@ -17,10 +17,11 @@ from global_rewriter.config import (
     UiState, get_config_path, get_state_path, load_config, load_state, save_state,
     scrub_plaintext_api_key_in_config, update_api_settings_in_config, update_ui_settings_in_config,
 )
+from global_rewriter.diagnostics import build_redacted_diagnostics
 from global_rewriter.dict_store import DictionaryStore
 from global_rewriter.i18n import Message, render, set_language, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
-from global_rewriter.migrations import CURRENT_CONFIG_SCHEMA_VERSION
+from global_rewriter.migrations import CURRENT_CONFIG_SCHEMA_VERSION, atomic_write
 from global_rewriter.popup_flow import PopupFlow
 from global_rewriter.prompts import (
     MODE_LABELS, MODE_TO_WRITE_TONE, build_hotkey_prompt, build_translate_prompt, build_write_prompt,
@@ -149,6 +150,7 @@ class AppController(QObject):
         self._tray.reload_config_requested.connect(self._on_reload_config)
         self._tray.set_api_key_requested.connect(self._on_set_api_key)
         self._tray.export_vocab_requested.connect(self._on_export_vocab)
+        self._tray.export_diagnostics_requested.connect(self._on_export_diagnostics)
         self._tray.autostart_toggled.connect(self._on_autostart_toggled)
         self._tray.quit_requested.connect(self.shutdown_and_quit)
 
@@ -349,6 +351,30 @@ class AppController(QObject):
 
     def _on_export_vocab(self) -> None:
         self._popup_flow.export_vocab(self)
+
+    def _on_export_diagnostics(self) -> None:
+        if self._diagnostic_mode:
+            return
+        try:
+            filename, _ = QFileDialog.getSaveFileName(
+                None, tr("export_diagnostics"), f"{APP_NAME}-diagnostics.txt", tr("diagnostics_filter")
+            )
+            if not filename:
+                return
+            target = Path(filename)
+            if target.suffix.lower() != ".txt":
+                raise ValueError("Expected a text file")
+            url = self._config.api.base_url
+            source = "local" if is_loopback_url(url) else get_api_key(url)[1]
+            report = build_redacted_diagnostics(
+                self._config, credential_source=source, floating_enabled=self.floating_enabled,
+                log_path=self._config_path.parent / "logs" / "rewriter.log",
+            )
+            atomic_write(target, report.encode("utf-8"))
+        except Exception:
+            self._tray.notify(APP_NAME, tr("diagnostics_failed"), is_error=True)
+            return
+        self._tray.notify(APP_NAME, tr("diagnostics_saved"), is_error=False)
 
     def _on_popup_replace(self, replacement_text: str) -> None:
         self._rewrite_flow.replace_from_popup(self, replacement_text)

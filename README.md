@@ -11,7 +11,7 @@
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
 [![Portable EXE 27.773 MB](https://img.shields.io/badge/Portable%20EXE-27.773%20MB-1262D6)](#footprint)
 [![Private commit 36.234 MiB](https://img.shields.io/badge/Private%20commit-36.234%20MiB-1262D6)](#footprint)
-[![227 tests](https://img.shields.io/badge/Tests-227%20passed-22863A)](#source)
+[![307 tests](https://img.shields.io/badge/Tests-307%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
@@ -99,6 +99,8 @@ Both language fields accept `auto`, `zh-CN` or `en`. Edit existing sections in p
 | Telemetry, analytics and automatic usage reporting | **None.** |
 
 Under `%APPDATA%\GlobalRewriter\`, `config.toml` stores settings and prompts, `state.json` remembers UI choices, `dict_cache.json` holds words and definitions by language, and `vocabulary.json` holds favorites. Old unprefixed entries count as Chinese definitions. These files can contain readable private content. `logs\rewriter.log` contains redacted diagnostics. Review any excerpt before sharing.
+
+Choose **Export diagnostics…** in the tray to save a local text report with runtime versions, selected configuration fields and up to 100 sanitized log lines. Review the endpoint host, model name and keyboard shortcuts before sharing. The app does not send the report.
 
 Plaintext `api_key` entries in TOML are ignored. At startup or reload you can remove one, or move it to an empty remote provider slot. Check `config.toml.v1.bak` separately and rotate any exposed key. **A remote `http://` endpoint sends keys and selected text in cleartext.** Settings warns but allows saving. Use HTTPS for remote providers. The warning exempts loopback addresses including `localhost`, `127.0.0.1` and `[::1]`. See [SECURITY.md](SECURITY.md).
 

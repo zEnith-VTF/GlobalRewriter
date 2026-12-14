@@ -11,7 +11,7 @@
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
 [![Portable EXE 27.773 MB](https://img.shields.io/badge/Portable%20EXE-27.773%20MB-1262D6)](#footprint)
 [![Private commit 36.234 MiB](https://img.shields.io/badge/Private%20commit-36.234%20MiB-1262D6)](#footprint)
-[![227 tests](https://img.shields.io/badge/Tests-227%20passed-22863A)](#source)
+[![307 tests](https://img.shields.io/badge/Tests-307%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
@@ -99,6 +99,8 @@ online_pronunciation = true
 | 遥测、埋点与自动联网统计 | **无。** |
 
 在 `%APPDATA%\GlobalRewriter\` 下，`config.toml` 保存设置与提示词，`state.json` 保存界面选择，`dict_cache.json` 按语言缓存单词与释义，`vocabulary.json` 保存收藏。旧版无前缀缓存按中文释义读取。这些文件可能含可直接阅读的私人内容。`logs\rewriter.log` 记录脱敏诊断信息，分享片段前仍需人工检查。
+
+从托盘菜单选择**导出诊断信息…**，可将运行环境版本、部分配置和最近最多 100 行脱敏日志保存为本地文本文件。程序不会自动发送报告。分享前请检查接口域名、模型名称和快捷键等信息。
 
 TOML 中的明文 `api_key` 会被忽略。启动或重新加载时可确认清除，也可以迁入当前远程服务商的空槽位。请另行检查 `config.toml.v1.bak`，并轮换可能已暴露的密钥。**远程 `http://` 接口会明文传输 Key 和选中文本。** 设置页会警告但允许保存。远程服务请使用 HTTPS。`localhost`、`127.0.0.1`、`[::1]` 等本机回环地址不显示该告警。详见 [SECURITY.md](SECURITY.md)。
 

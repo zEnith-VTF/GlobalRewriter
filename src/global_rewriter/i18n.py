@@ -54,6 +54,28 @@ _COPY = {
     "export_count": ("导出单词本 ({count})…", "Export vocabulary ({count})…"),
     "open_config": ("打开配置文件", "Open configuration file"),
     "reload": ("重新加载配置", "Reload configuration"),
+    "export_diagnostics": ("导出诊断信息…", "Export diagnostics…"),
+    "diagnostics_filter": ("文本文件 (*.txt)", "Text files (*.txt)"),
+    "diagnostics_environment": ("运行环境", "Environment"),
+    "diagnostics_config": ("配置摘要", "Configuration summary"),
+    "diagnostics_logs": ("日志节选（最近 100 行）", "Recent log (last 100 lines)"),
+    "diagnostics_no_logs": ("没有可用日志。", "No log entries available."),
+    "diagnostics_review": (
+        "分享前请检查接口域名、模型名称和其他诊断信息。",
+        "Review the endpoint host, model name and other details before sharing.",
+    ),
+    "diagnostics_saved": (
+        "已保存脱敏诊断信息，请在分享前检查内容。",
+        "Redacted diagnostics saved. Review the file before sharing.",
+    ),
+    "diagnostics_failed": (
+        "无法导出诊断信息，请选择可写入的 .txt 文件。",
+        "Could not export diagnostics. Choose a writable .txt file.",
+    ),
+    "uncaught_error": (
+        "发生意外错误。请从托盘菜单选择“导出诊断信息…”，检查后再提交问题。",
+        "An unexpected error occurred. Choose “Export diagnostics…” in the tray and review the file before reporting.",
+    ),
     "startup": ("开机自启", "Start with Windows"),
     "quit": ("退出", "Quit"),
     "set_key": ("设置 API Key", "Set API key"),

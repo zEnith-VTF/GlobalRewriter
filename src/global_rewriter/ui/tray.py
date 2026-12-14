@@ -256,6 +256,7 @@ class TrayManager(QObject):
     open_settings_requested = pyqtSignal()
     set_api_key_requested = pyqtSignal()
     export_vocab_requested = pyqtSignal()
+    export_diagnostics_requested = pyqtSignal()
     autostart_toggled = pyqtSignal(bool)
     quit_requested = pyqtSignal()
 
@@ -359,6 +360,10 @@ class TrayManager(QObject):
         self._reload_cfg.triggered.connect(self.reload_config_requested.emit)
         self._menu.addAction(self._reload_cfg)
 
+        self._export_diagnostics_action = QAction(tr("export_diagnostics"), self._menu)
+        self._export_diagnostics_action.triggered.connect(self.export_diagnostics_requested.emit)
+        self._menu.addAction(self._export_diagnostics_action)
+
         self._autostart_action = QAction(tr("startup"), self._menu)
         self._autostart_action.setCheckable(True)
         self._autostart_action.setChecked(autostart_enabled)
@@ -395,6 +400,7 @@ class TrayManager(QObject):
         self._set_key.setText(tr("key_menu"))
         self._open_cfg.setText(tr("open_config"))
         self._reload_cfg.setText(tr("reload"))
+        self._export_diagnostics_action.setText(tr("export_diagnostics"))
         self._autostart_action.setText(tr("startup"))
         self._quit_act.setText(tr("quit"))
         self.set_vocab_count(self._vocab_count)

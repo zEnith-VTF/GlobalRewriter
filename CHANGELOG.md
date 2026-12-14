@@ -13,6 +13,7 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 - 80 offline tests for credential storage, Windows startup settings, UI Automation, Qt widgets and application launch modes. CI publishes `coverage.xml` and requires at least 83% statement coverage.
 - Versioned TOML settings and JSON state. The first v1 settings upgrade preserves the original as `config.toml.v1.bak`. Newer or invalid versions are protected from writes.
 - Separate credentials for each provider and custom origin, with a one-time transfer of the old shared key to the configured remote provider. Settings show environment overrides. A confirmation dialog can remove or securely move an ignored plaintext key.
+- Redacted main-thread and worker exception reports. The tray can export a local text file with environment details, a configuration summary and up to 100 sanitized log lines for review.
 
 ### Changed
 

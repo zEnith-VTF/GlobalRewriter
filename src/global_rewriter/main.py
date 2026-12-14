@@ -12,7 +12,7 @@ import tempfile
 from ctypes import wintypes
 
 from global_rewriter import APP_NAME
-from global_rewriter.logging_setup import init_logging
+from global_rewriter.logging_setup import init_logging, install_exception_hooks, report_uncaught_exception
 from global_rewriter.win32_dpi import enable_per_monitor_dpi_v2
 
 ERROR_ALREADY_EXISTS = 183
@@ -56,7 +56,29 @@ def main() -> int:
             kernel32.CloseHandle(mutex_handle)
         return 0
 
-    log_path = init_logging()
+    try:
+        log_path = init_logging()
+        restore = install_exception_hooks(None if smoke or measure else _show_error)
+        try:
+            return _run_qt(smoke, measure, log_path)
+        finally:
+            restore()
+    finally:
+        if mutex_handle:
+            kernel32.CloseHandle(mutex_handle)
+
+
+def _show_error() -> None:
+    from PyQt5.QtWidgets import QApplication, QMessageBox
+
+    from global_rewriter.i18n import tr
+
+    app = QApplication.instance() or QApplication([])
+    if app is not None:
+        QMessageBox.critical(None, APP_NAME, tr("uncaught_error"))
+
+
+def _run_qt(smoke: bool, measure: bool, log_path) -> int:
     logger = logging.getLogger("global_rewriter.main")
     logger.info("Starting %s (log=%s)", APP_NAME, log_path)
 
@@ -108,14 +130,18 @@ def main() -> int:
         logger.info("Footprint ready GUI PID=%d", os.getpid())
         QTimer.singleShot(30_000, Qt.PreciseTimer, app.quit)
 
-    exit_code = 0
+    return app.exec_()
+
+
+def run() -> int:
+    """Handle startup or event-loop failures after main restores the caller's hooks."""
     try:
-        exit_code = app.exec_()
-    finally:
-        if mutex_handle:
-            kernel32.CloseHandle(mutex_handle)
-    return exit_code
+        return main()
+    except Exception as exc:
+        isolated = "--measure-footprint" in sys.argv or "--smoke-test" in sys.argv
+        report_uncaught_exception(type(exc), exc, exc.__traceback__, on_main_error=None if isolated else _show_error)
+        return 1
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run())
