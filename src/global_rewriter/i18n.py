@@ -149,6 +149,18 @@ _COPY = {
     "readonly": ("只读", "Read-only"),
     "cached": ("本地缓存", "Cached"),
     "config_error": ("配置文件解析失败，已使用默认配置。", "Could not read config.toml. Using the default settings."),
+    "schema_newer": (
+        "{file} 来自更高版本，已禁止写入。请升级后再修改。",
+        "{file} uses a newer format. Updates are disabled until you upgrade the app.",
+    ),
+    "schema_invalid": (
+        "{file} 的 schema_version 无效，已禁止写入。请检查版本号。",
+        "{file} has an invalid schema_version. Check the version before making changes.",
+    ),
+    "migration_error": (
+        "无法安全迁移 {file}，已保留原文件。",
+        "Could not safely upgrade {file}. The original file was kept.",
+    ),
     "plaintext": (
         "已忽略 config.toml 中的明文 api_key。请使用 REWRITER_API_KEY 或托盘菜单设置 API Key。",
         "Ignored a plaintext api_key in config.toml. Use REWRITER_API_KEY or set the API key from the tray.",

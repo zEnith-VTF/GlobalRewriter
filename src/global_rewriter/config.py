@@ -13,8 +13,19 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from global_rewriter.i18n import LANGUAGES, STRINGS, resolve_language
+from global_rewriter.i18n import LANGUAGES, STRINGS, resolve_language, tr
 from global_rewriter.language import TARGET_IDS, target_id
+from global_rewriter.migrations import (
+    CURRENT_CONFIG_SCHEMA_VERSION,
+    UnsupportedSchema,
+    atomic_write,
+    encode_toml,
+    load_state_data,
+    migrate_config,
+    read_writable_config,
+    schema_version,
+    state_bytes,
+)
 from global_rewriter import APP_NAME
 
 logger = logging.getLogger("global_rewriter.config")
@@ -201,6 +212,7 @@ class AppConfig:
     translation: TranslationConfig = field(default_factory=TranslationConfig)
     prompts: PromptsConfig = field(default_factory=PromptsConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
 
 
 @dataclass
@@ -214,6 +226,7 @@ class UiState:
     double_click_auto_translate: bool | None = None
     popup_width: int = 420
     popup_height: int = 300
+    schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
 
 
 def get_app_data_dir() -> Path:
@@ -251,7 +264,8 @@ def _render_fallback_toml() -> str:
     nc = ", ".join(f'"{p}"' for p in DEFAULT_NO_CLIPBOARD_PROCESSES)
     langs = ", ".join(f'"{x}"' for x in DEFAULT_TARGET_LANGUAGES)
     return (
-        "# GlobalRewriter settings. Never store API keys here.\n\n"
+        "# GlobalRewriter settings. Never store API keys here.\n"
+        f"schema_version = {CURRENT_CONFIG_SCHEMA_VERSION}\n\n"
         "[ui]\n"
         'ui_language = "auto"\n'
         'dictionary_language = "auto"\n\n'
@@ -368,6 +382,18 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         dictionary_language=_language_option(ui_raw.get("dictionary_language")),
     )
     api_raw = data.get("api") if isinstance(data.get("api"), dict) else {}
+    messages = STRINGS[resolve_language(ui_cfg.ui_language)]
+    try:
+        migrate_config(target, raw_bytes, data)
+        version = CURRENT_CONFIG_SCHEMA_VERSION
+    except UnsupportedSchema as exc:
+        version = data["schema_version"] if exc.args[0] == "schema_newer" else 0
+        warnings.append(messages[exc.args[0]].format(file="config.toml"))
+        logger.warning("%s", warnings[-1])
+    except (OSError, ValueError):
+        version = 1
+        warnings.append(messages["migration_error"].format(file="config.toml"))
+        logger.warning("%s", warnings[-1])
     if isinstance(api_raw, dict) and str(api_raw.get("api_key", "")).strip():
         warnings.append(STRINGS[resolve_language(ui_cfg.ui_language)]["plaintext"])
         logger.warning("Plaintext api_key entry in config.toml was ignored")
@@ -449,6 +475,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
             translation=tr_cfg,
             prompts=pr_cfg,
             ui=ui_cfg,
+            schema_version=version,
         ),
         warnings,
     )
@@ -499,7 +526,7 @@ def update_ui_settings_in_config(
 
 def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str]]) -> Path:
     target = ensure_config_file(config_path)
-    raw = target.read_bytes()
+    raw = read_writable_config(target)
     text = raw.decode("utf-8-sig")
     newline = "\r\n" if "\r\n" in text else "\n"
     section_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
@@ -534,23 +561,25 @@ def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str
         out.extend(["", f"[{section_name}]"])
         out.extend(f"{k} = {v}" for k, v in settings.items())
     updated = newline.join(out) + newline
-    tomllib.loads(updated)  # Never replace a valid user file with invalid TOML.
-    tmp = target.with_suffix(".toml.tmp")
-    tmp.write_bytes(updated.encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"))
-    tmp.replace(target)
+    expected = tomllib.loads(text)
+    for section, values in sections.items():
+        expected.setdefault(section, {}).update(
+            {key: tomllib.loads(f"value = {val}")["value"] for key, val in values.items()}
+        )
+    if tomllib.loads(updated) != expected:
+        raise ValueError("Unexpected configuration change")
+    atomic_write(target, encode_toml(updated, raw), expected=raw)
     logger.info("Updated configuration sections: %s", ", ".join(sections))
     return target
 
 
-def load_state(state_path: Path | None = None) -> UiState:
+def load_state(state_path: Path | None = None, *, warnings: list[str] | None = None) -> UiState:
     """Load persisted UI/tray state from state.json."""
     target = state_path or get_state_path()
     if not target.is_file():
         return UiState()
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return UiState()
+        raw = load_state_data(target)
         state = UiState()
         if raw.get("last_tab") in {"translate", "write"}:
             state.last_tab = raw["last_tab"]
@@ -571,9 +600,14 @@ def load_state(state_path: Path | None = None) -> UiState:
         if isinstance(raw.get("popup_height"), int):
             state.popup_height = max(240, min(900, raw["popup_height"]))
         return state
-    except Exception as exc:
-        logger.warning("Failed to load state.json, using defaults: %s", exc)
-        return UiState()
+    except UnsupportedSchema as exc:
+        warning = tr(exc.args[0], file="state.json")
+    except (OSError, ValueError, TypeError):
+        warning = tr("migration_error", file="state.json")
+    logger.warning("%s", warning)
+    if warnings is not None:
+        warnings.append(warning)
+    return UiState()
 
 
 def save_state(state: UiState, state_path: Path | None = None) -> None:
@@ -581,11 +615,16 @@ def save_state(state: UiState, state_path: Path | None = None) -> None:
     target = state_path or get_state_path()
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps(asdict(state), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        tmp.replace(target)
-    except Exception as exc:
-        logger.warning("Failed to save state.json: %s", exc)
+        raw = target.read_bytes() if target.exists() else None
+        data = json.loads(raw.decode("utf-8-sig")) if raw is not None else {}
+        if not isinstance(data, dict):
+            raise ValueError("Invalid state")
+        schema_version(data)
+        data.update(asdict(state))
+        data["schema_version"] = CURRENT_CONFIG_SCHEMA_VERSION
+        data["last_target_lang"] = target_id(state.last_target_lang)
+        atomic_write(target, state_bytes(data), expected=raw, create_only=raw is None)
+    except UnsupportedSchema as exc:
+        logger.warning("%s", tr(exc.args[0], file="state.json"))
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("Failed to save state.json: %s", type(exc).__name__)

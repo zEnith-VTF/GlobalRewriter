@@ -11,6 +11,7 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 - Separate SHA-256 dependency locks for Windows Python 3.11 runtime and development environments. CI and release builds install verified wheels, and releases record build tool versions and use a fixed Python hash seed.
 - Windows CI checks Python with Ruff, parses the example TOML and GitHub YAML, and treats test warnings as errors. A parallel job checks the packaged EXE size, excludes PIL and verifies isolated Qt startup and shutdown with `--smoke-test`.
 - 80 offline tests for credential storage, Windows startup settings, UI Automation, Qt widgets and application launch modes. CI publishes `coverage.xml` and requires at least 83% statement coverage.
+- Versioned TOML settings and JSON state. The first v1 settings upgrade preserves the original as `config.toml.v1.bak`. Newer or invalid versions are protected from writes.
 
 ### Changed
 

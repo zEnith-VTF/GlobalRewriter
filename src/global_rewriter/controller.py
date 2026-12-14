@@ -82,7 +82,7 @@ class AppController(QObject):
 
         self._config, startup_warnings = load_config(self._config_path)
         set_language(self._config.ui.ui_language)
-        self._state: UiState = load_state(self._state_path)
+        self._state: UiState = load_state(self._state_path, warnings=startup_warnings)
 
         self._local_credential: tuple[str, str] | None = None
         self._llm = llm_client or LLMClient(self._config.api)

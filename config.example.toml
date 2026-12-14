@@ -1,5 +1,8 @@
 # GlobalRewriter configuration
 # On first launch this file is copied to %APPDATA%\GlobalRewriter\config.toml.
+# This version belongs at the top level, before any section.
+schema_version = 2
+
 # Never put a plaintext API key in this file.
 # Set REWRITER_API_KEY or save your key in Windows Credential Manager via the tray menu.
 
