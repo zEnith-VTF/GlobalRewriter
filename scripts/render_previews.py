@@ -14,7 +14,7 @@ import os
 import sys
 from itertools import pairwise
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 # Use one logical pixel per GIF pixel regardless of the display scale.
 os.environ["QT_SCALE_FACTOR"] = "1"
@@ -31,6 +31,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 
 from global_rewriter.config import ApiConfig, DEFAULT_TARGET_LANGUAGES, UiConfig
+from global_rewriter.ecdict_store import OfflineDictEntry, PackInfo
 from global_rewriter.i18n import Message, set_language
 from global_rewriter.ui import settings_dialog
 from global_rewriter.ui.floating_icon import FloatingIconWidget
@@ -45,18 +46,11 @@ TRANSLATION = "The app now remembers your language preferences. Changes take eff
 ORIGINAL = "I think we should probably add a test for this change before we merge it."
 REVISED = "Please add a regression test for this change before merging."
 INSTRUCTION = "More concise for a GitHub PR comment"
-EXAMPLE = "Finding that quiet café in the alley was pure serendipity."
-IPA = "/ˌserənˈdɪpəti/"
-EN_CARD = (
-    f"serendipity   UK {IPA}   US {IPA}\n"
-    "n. The luck of finding something wonderful by chance.\n"
-    f"e.g. {EXAMPLE}"
-)
-ZH_CARD = (
-    f"serendipity   英 {IPA}   美 {IPA}\n"
-    "n. 机缘巧合；意外发现美好事物的幸运\n"
-    f"例：{EXAMPLE}\n"
-    "在小巷里发现那家安静的咖啡馆，纯属机缘巧合。"
+ENTRY = OfflineDictEntry(
+    word="serendipity", surface="serendipity", phonetic="ˌserənˈdɪpəti",
+    definition="n. The luck of finding something wonderful by chance.",
+    translation="n. 机缘巧合；意外发现美好事物的幸运",
+    pos="n:100", collins=0, oxford=0, tag="GRE", bnc=34544, frq=23199, exchange="",
 )
 
 
@@ -67,6 +61,7 @@ def settle() -> None:
 
 def hidden(widget: QWidget) -> None:
     widget.setAttribute(Qt.WA_DontShowOnScreen)
+    widget.setAttribute(Qt.WA_ShowWithoutActivating)
     widget.show()
     settle()
 
@@ -150,22 +145,30 @@ def popup(source, *, writable=True, tab="translate", height=306):
 
 
 def dictionary_card(zh=False, starred=True, height=306):
-    view = popup("serendipity", writable=False, height=height)
-    view.set_context_badges(translate_direction=("dictionary", "zh-CN" if zh else "en"))
+    language = "zh-CN" if zh else "en"
+    view = popup(ENTRY.surface, writable=False, height=height)
+    view.set_context_badges(translate_direction=("dictionary", language))
     view.set_favorite_state(starred)
-    view.show_cached_result(ZH_CARD if zh else EN_CARD, True, "本地缓存 · 0ms" if zh else "Cached · 0ms")
+    view.set_offline_card(True)
+    view.show_cached_result(ENTRY.card_text(language), True, Message("dict_hit"))
+    settle()
+    assert view._deep_dive_btn.isVisible() and not view._output_view.verticalScrollBar().maximum()
     return view
 
 
 def settings(zh):
     config = ApiConfig(base_url="https://api.deepseek.com/v1", model="deepseek-chat")
     ui = UiConfig("zh-CN" if zh else "en", "auto")
-    # A pre-masked label is the only credential-like string in this fixture.
+    # Never consult the user's installed dictionary, credentials or network.
+    store = Mock()
+    store.info.return_value = PackInfo("standard", 59_137, "1", 13_606_912)
+    store.path.is_file.return_value = True
     with patch.object(settings_dialog, "get_api_key", return_value=(None, "keyring")), \
-            patch.object(settings_dialog, "mask_api_key", return_value="sk-demo••••1234"):
-        dialog = settings_dialog.SettingsDialog(config, ui_config=ui)
+            patch.object(settings_dialog, "mask_api_key", return_value="••••••••"):
+        dialog = settings_dialog.SettingsDialog(config, ui_config=ui, offline_store=store)
     dialog._on_test_done(True, Message("tested", model=config.model, ms=182))
     hidden(dialog)
+    assert not dialog._scroll.horizontalScrollBar().maximum() and not dialog._scroll.verticalScrollBar().maximum()
     return dialog
 
 
@@ -184,9 +187,9 @@ def stills(zh):
     translation = popup(SOURCE)
     translation.set_context_badges(translate_direction=("zh", "en"))
     translation.finish_streaming(TRANSLATION, 0.6)
-    card = dictionary_card(zh, height=336 if zh else 306)
+    card = dictionary_card(zh, height=296)
     write = popup(ORIGINAL, tab="write", height=344)
-    write.set_context_badges(write_hint=Message("polish"))
+    write.set_context_badges(write_hint=Message("custom"))
     write._custom_instruction_edit.setText("精简为一句代码评审意见" if zh else INSTRUCTION)
     write._diff_btn.setChecked(True)
     write.finish_streaming(REVISED, 0.8)
@@ -484,6 +487,7 @@ def frames():
                     write_image = capture(write)
                 if i == 162:
                     write._custom_instruction_edit.returnPressed.emit()
+                    write.set_context_badges(write_hint=Message("custom"))
                     write.begin_streaming()
                 if 162 <= i < 171:
                     write.append_stream_chunk(REVISED[(i-162)*7:(i-161)*7])

@@ -4,6 +4,8 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-14
+
 ### Added
 
 - Write now defaults to Match source and remembers the selected output language. Choose English, Simplified Chinese or another configured target with any tone and an optional instruction. Hotkeys keep their English defaults and accept a separate `[hotkeys].output_language` setting.
