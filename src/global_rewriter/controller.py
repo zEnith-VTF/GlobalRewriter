@@ -1,156 +1,54 @@
-"""Central application controller wiring hooks, UIA, clipboard, LLM client, and PyQt5 UI."""
+"""Compose application services, own shared state and route Qt events on the GUI thread."""
 
 from __future__ import annotations
 
 import logging
 import os
-import threading
-import time
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 from PyQt5.QtWidgets import QApplication, QFileDialog
 
-from global_rewriter.i18n import Message, render, set_language, tr
 from global_rewriter import APP_NAME
 from global_rewriter.autostart import is_autostart_enabled, set_autostart_enabled
 from global_rewriter.clipboard_win import ClipboardManager
 from global_rewriter.config import (
-    UiState,
-    get_config_path,
-    get_state_path,
-    load_config,
-    load_state,
-    save_state,
-    update_api_settings_in_config,
-    update_ui_settings_in_config,
+    UiState, get_config_path, get_state_path, load_config, load_state, save_state,
+    update_api_settings_in_config, update_ui_settings_in_config,
 )
 from global_rewriter.dict_store import DictionaryStore
+from global_rewriter.i18n import Message, render, set_language, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
+from global_rewriter.popup_flow import PopupFlow
 from global_rewriter.prompts import (
-    MODE_LABELS,
-    MODE_TO_WRITE_TONE,
-    build_hotkey_prompt,
-    build_translate_prompt,
-    build_write_prompt,
+    MODE_LABELS, MODE_TO_WRITE_TONE, build_hotkey_prompt, build_translate_prompt, build_write_prompt,
 )
 from global_rewriter.pronunciation import play_word_pronunciation_async
+from global_rewriter.rewrite_flow import RewriteFlow, UndoRecord, resolve_hotkey_mode
 from global_rewriter.secrets_store import get_api_key
-from global_rewriter.uia_helper import (
-    SelectionProbe,
-    UIAutomationWorker,
-    get_root_hwnd,
-    get_window_pid,
+from global_rewriter.selection_flow import (
+    SelectionContext, SelectionFlow, compute_selection_anchor, should_auto_open_translate, validate_selection_text,
 )
+from global_rewriter.uia_helper import SelectionProbe, UIAutomationWorker, get_root_hwnd, get_window_pid
 from global_rewriter.ui.floating_icon import FloatingIconWidget
 from global_rewriter.ui.popup_window import PopupWindow
 from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.ui.status_pill import StatusPillWidget
 from global_rewriter.ui.tray import ApiKeyDialog, TrayManager
 from global_rewriter.win32_input import (
-    InputHookService,
-    SelectionGestureEvent,
-    get_cursor_physical_pos,
-    is_ime_composing,
-    is_point_on_non_text_surface,
-    is_point_on_own_process_window,
-    restore_foreground_window,
-    send_ctrl_c,
-    send_ctrl_v,
-    send_ctrl_z,
-    user32,
+    InputHookService, SelectionGestureEvent, get_cursor_physical_pos, is_ime_composing,
+    is_point_on_non_text_surface, is_point_on_own_process_window, restore_foreground_window,
+    send_ctrl_c, send_ctrl_v, send_ctrl_z, user32,
 )
 
+__all__ = [
+    "AppController", "SelectionContext", "UndoRecord", "compute_selection_anchor",
+    "resolve_hotkey_mode", "should_auto_open_translate", "validate_selection_text",
+    "SelectionProbe", "LLMError", "QFileDialog", "build_hotkey_prompt", "build_translate_prompt", "build_write_prompt",
+]
+
 logger = logging.getLogger("global_rewriter.controller")
-
-
-@dataclass(frozen=True)
-class SelectionContext:
-    text: str
-    source_hwnd: int
-    root_hwnd: int
-    process_name: str
-    is_editable: bool
-    cursor_phys_x: int
-    cursor_phys_y: int
-    anchor_right_x: int = 0
-    anchor_bottom_y: int = 0
-    anchor_left_x: int | None = None
-    anchor_top_y: int | None = None
-    gesture: str = "drag"
-
-
-def should_auto_open_translate(
-    ctx: SelectionContext,
-    double_click_enabled: bool,
-    allowed_processes: frozenset[str],
-) -> bool:
-    """Return True when double-clicking read-only webpage text should pop up translation directly."""
-    return (
-        double_click_enabled
-        and ctx.gesture == "double_click"
-        and not ctx.is_editable
-        and ctx.process_name in allowed_processes
-    )
-
-
-def compute_selection_anchor(
-    selection_rect: tuple[int, int, int, int] | None,
-    event: SelectionGestureEvent,
-) -> tuple[int, int, int | None, int | None]:
-    """Compute (anchor_right_x, anchor_bottom_y, anchor_left_x, anchor_top_y).
-
-    1. When UIA provides the exact last-line bounding rectangle (left, top, right, bottom),
-       snap horizontally 3dp right of `right`, with badge top edge aligned to `bottom`!
-    2. Otherwise (e.g. WeChat / UE Slate fallback), derive right edge and estimated text
-       bottom (~10px below cursor midline) from drag start/end so even right-to-left drags
-       align tightly below-right of the selected characters.
-    """
-    if selection_rect is not None:
-        left, top, right, bottom = selection_rect
-        return right, bottom, left, top
-
-    est_half_line_px = 10
-    if event.gesture == "drag":
-        dx = abs(event.phys_x - event.down_phys_x)
-        dy = abs(event.phys_y - event.down_phys_y)
-        if dy <= 36:
-            right_x = max(event.down_phys_x, event.phys_x)
-            left_x = min(event.down_phys_x, event.phys_x)
-            mid_y = (event.down_phys_y + event.phys_y) // 2
-            return right_x, mid_y + est_half_line_px, (left_x if dx >= 6 else None), mid_y - est_half_line_px
-        if event.phys_y >= event.down_phys_y:
-            return event.phys_x, event.phys_y + est_half_line_px, None, event.phys_y - est_half_line_px
-        return event.down_phys_x, event.down_phys_y + est_half_line_px, None, event.down_phys_y - est_half_line_px
-
-    return event.phys_x + 4, event.phys_y + est_half_line_px, None, event.phys_y - est_half_line_px
-
-
-@dataclass(frozen=True)
-class UndoRecord:
-    original_text: str
-    replaced_text: str
-    root_hwnd: int
-    created_at: float
-
-
-def validate_selection_text(text: str | None, max_chars: int) -> str | None:
-    """Return text if non-empty, non-whitespace, and within max_chars; else None."""
-    if not text or not text.strip():
-        return None
-    if len(text) > max_chars:
-        return None
-    return text
-
-
-def resolve_hotkey_mode(action: str, active_mode: str) -> str:
-    """Option A: Ctrl+Alt+E follows active tray mode; F/G stay fixed to formal/polish."""
-    if action == "formal":
-        return "formal"
-    if action == "polish":
-        return "polish"
-    return active_mode if active_mode in MODE_LABELS else "idiomatic"
 
 
 class AppController(QObject):
@@ -194,17 +92,23 @@ class AppController(QObject):
 
         self._own_pid = os.getpid()
         self._paused = measure_footprint
-        self._probe_seq = 0
-        self._pending_gesture: SelectionGestureEvent | None = None
-        self._active_selection: SelectionContext | None = None
-        self._last_undo: UndoRecord | None = None
-        self._hotkey_lock = threading.Lock()
 
-        # Popup streaming state
-        self._popup_req_id = 0
-        self._stream_cancel_event: threading.Event | None = None
-        self._popup_cache: dict[tuple[str, str], str] = {}
-        self._last_popup_had_key_error = False
+        # Resolve platform functions at call time, even when replaced after startup.
+        self._selection_flow = SelectionFlow(
+            is_non_text_surface=lambda x, y: is_point_on_non_text_surface(x, y),
+            copy_shortcut=lambda: send_ctrl_c(),
+        )
+        self._rewrite_flow = RewriteFlow(
+            composing=lambda: is_ime_composing(),
+            foreground_root=lambda: get_root_hwnd(int(user32.GetForegroundWindow() or 0)),
+            window_pid=lambda hwnd: get_window_pid(hwnd),
+            cursor_pos=lambda: get_cursor_physical_pos(),
+            restore_window=lambda hwnd: restore_foreground_window(hwnd),
+            copy_shortcut=lambda: send_ctrl_c(),
+            paste_shortcut=lambda: send_ctrl_v(),
+            undo_shortcut=lambda: send_ctrl_z(),
+        )
+        self._popup_flow = PopupFlow(pronounce=lambda *a, **kw: play_word_pronunciation_async(*a, **kw))
 
         # Connect thread-safe signals
         self._sig_selection_gesture.connect(self._on_selection_gesture_main)
@@ -218,37 +122,9 @@ class AppController(QObject):
         self._sig_hotkey_busy.connect(self._on_hotkey_busy_main)
         self._sig_notify.connect(self._on_notify_main)
 
-        # Debounce timer (150ms default)
-        self._selection_timer = QTimer(self)
-        self._selection_timer.setSingleShot(True)
-        self._selection_timer.timeout.connect(self._dispatch_selection_probe)
-
-        # Build UI components
-        self._floating_icon = FloatingIconWidget(
-            auto_hide_ms=self._config.floating_icon.auto_hide_ms
-        )
-        self._floating_icon.activated.connect(self._on_floating_icon_clicked)
-        self._floating_icon.auto_hidden.connect(self._on_floating_icon_auto_hidden)
-
-        self._popup = PopupWindow(
-            target_languages=self._config.translation.target_languages,
-            initial_tab=self._state.last_tab,
-            initial_target_lang=self._state.last_target_lang,
-            initial_tone=self._state.last_write_tone,
-            initial_width=self._state.popup_width,
-            initial_height=self._state.popup_height,
-        )
-        self._popup.request_generation.connect(self._on_popup_request_generation)
-        self._popup.replace_requested.connect(self._on_popup_replace)
-        self._popup.copy_requested.connect(self._on_popup_copy)
-        self._popup.configure_key_requested.connect(self._on_set_api_key)
-        self._popup.open_settings_requested.connect(self._on_open_settings)
-        self._popup.pronounce_requested.connect(self._on_pronounce_word)
-        self._popup.favorite_toggle_requested.connect(self._on_toggle_favorite)
-        self._popup.closed_signal.connect(self._on_popup_closed)
-        self._popup.size_changed.connect(self._on_popup_size_changed)
-
-        self._status_pill = StatusPillWidget()
+        self._selection_flow.setup(self, QTimer, FloatingIconWidget)
+        self._popup_flow.setup(self, PopupWindow)
+        self._rewrite_flow.setup(self, StatusPillWidget)
 
         self._tray = TrayManager(
             active_mode=self._state.active_mode,
@@ -262,9 +138,7 @@ class AppController(QObject):
         self._tray.mode_changed.connect(self._on_mode_changed)
         self._tray.floating_toggled.connect(self._on_floating_toggled)
         self._tray.alt_only_toggled.connect(self._on_alt_only_toggled)
-        self._tray.double_click_translate_toggled.connect(
-            self._on_double_click_translate_toggled
-        )
+        self._tray.double_click_translate_toggled.connect(self._on_double_click_translate_toggled)
         self._tray.paused_toggled.connect(self._on_paused_toggled)
         self._tray.open_settings_requested.connect(self._on_open_settings)
         self._tray.open_config_requested.connect(self._on_open_config)
@@ -351,171 +225,33 @@ class AppController(QObject):
     def _is_point_in_own_ui(self, phys_x: int, phys_y: int) -> bool:
         return is_point_on_own_process_window(phys_x, phys_y, self._own_pid)
 
-    # --- Floating Icon Selection Flow ---
-
-    def _on_popup_outside_click_main(self) -> None:
-        if self._tray.is_tray_interaction():
-            return
-        # Close open popup cleanly on outside click WITHOUT canceling
-        # any new drag-selection that started with that outside click!
-        if self._popup.isVisible():
-            self._popup.close_popup()
-        self._hooks.popup_visible = False
+    # Keep Qt receivers on the controller, including queued signals from workers.
 
     def _on_selection_gesture_main(self, event: SelectionGestureEvent) -> None:
-        if self._paused or not self._selection_hook_needed:
-            return
-        if self.alt_only and not event.alt_held:
-            return
-        self._pending_gesture = event
-        self._selection_timer.start(self._config.floating_icon.trigger_delay_ms)
+        self._selection_flow.on_gesture(self, event)
 
     def _on_dismiss_main(self, reason: str) -> None:
-        self._selection_timer.stop()
-        self._pending_gesture = None
-        self._probe_seq += 1
-        self._floating_icon.dismiss()
-        self._hooks.icon_visible = False
+        self._selection_flow.dismiss(self, reason)
 
     def _on_floating_icon_auto_hidden(self) -> None:
-        self._hooks.icon_visible = False
+        self._selection_flow.icon_hidden(self)
 
     def _dispatch_selection_probe(self) -> None:
-        event = self._pending_gesture
-        self._pending_gesture = None
-        if event is None or self._paused or not self._selection_hook_needed:
-            return
-        self._probe_seq += 1
-        seq = self._probe_seq
-        cfg_fi = self._config.floating_icon
-
-        def _worker() -> None:
-            try:
-                if is_point_on_non_text_surface(event.phys_x, event.phys_y):
-                    return
-                probe: SelectionProbe = self._uia.probe_selection(
-                    event.phys_x, event.phys_y, max_chars=cfg_fi.max_selection_chars
-                )
-                if probe.pid == self._own_pid or probe.is_password:
-                    return
-                if probe.process_name in cfg_fi.blacklist_processes:
-                    return
-
-                text = probe.text
-                if not text and probe.process_name not in cfg_fi.no_clipboard_fallback_processes:
-                    text, _ = self._clipboard.copy_selection(send_ctrl_c, timeout_ms=500)
-
-                valid = validate_selection_text(text, cfg_fi.max_selection_chars)
-                if valid is None:
-                    return
-
-                anchor_right_x, anchor_bottom_y, anchor_left_x, anchor_top_y = compute_selection_anchor(
-                    probe.selection_rect, event
-                )
-                ctx = SelectionContext(
-                    text=valid,
-                    source_hwnd=probe.source_hwnd,
-                    root_hwnd=probe.root_hwnd,
-                    process_name=probe.process_name,
-                    is_editable=probe.is_editable,
-                    cursor_phys_x=event.phys_x,
-                    cursor_phys_y=event.phys_y,
-                    anchor_right_x=anchor_right_x,
-                    anchor_bottom_y=anchor_bottom_y,
-                    anchor_left_x=anchor_left_x,
-                    anchor_top_y=anchor_top_y,
-                    gesture=event.gesture,
-                )
-                self._sig_probe_ready.emit(seq, ctx)
-            except Exception as exc:
-                logger.debug("Selection probe error: %s", type(exc).__name__)
-
-        threading.Thread(
-            target=_worker, name="GlobalRewriter-Probe", daemon=True
-        ).start()
+        self._selection_flow.dispatch_probe(self)
 
     def _on_probe_ready_main(self, seq: int, ctx: SelectionContext) -> None:
-        if seq != self._probe_seq or self._paused or not self._selection_hook_needed:
-            return
-        self._active_selection = ctx
+        self._selection_flow.probe_ready(self, seq, ctx)
 
-        # Webpage read-only double-click: open translation popup directly beneath the word!
-        if should_auto_open_translate(
-            ctx,
-            self.double_click_auto_translate,
-            self._config.floating_icon.double_click_translate_processes,
-        ):
-            self._floating_icon.dismiss()
-            self._hooks.icon_visible = False
-            self._popup_cache.clear()
-            self._last_popup_had_key_error = False
-            self._popup.set_active_tab("translate", trigger=False)
-            anchor_x = ctx.anchor_left_x if ctx.anchor_left_x is not None else ctx.cursor_phys_x
-            anchor_y = ctx.anchor_bottom_y or ctx.cursor_phys_y
-            self._popup.open_for_selection(
-                source_text=ctx.text,
-                is_editable=ctx.is_editable,
-                anchor_phys_x=anchor_x,
-                anchor_phys_y=anchor_y,
-            )
-            self._hooks.popup_visible = True
-            self._start_popup_generation(
-                tab="translate",
-                target_lang=self._popup.current_target_language,
-                tone=self._popup.current_write_tone,
-                force_refresh=False,
-                persist_tab=False,
-                prefer_word_lookup=True,
-            )
-            return
-
-        if not self.floating_enabled:
-            return
-        self._floating_icon.show_right_of_selection(
-            anchor_right_x=ctx.anchor_right_x or ctx.cursor_phys_x,
-            anchor_bottom_y=ctx.anchor_bottom_y or ctx.cursor_phys_y,
-            anchor_left_x=ctx.anchor_left_x,
-            anchor_top_y=ctx.anchor_top_y,
-        )
-        self._hooks.icon_visible = True
+    def _on_popup_outside_click_main(self) -> None:
+        self._popup_flow.outside_click(self)
 
     def _on_floating_icon_clicked(self) -> None:
-        self._hooks.icon_visible = False
-        ctx = self._active_selection
-        if ctx is None:
-            return
-        self._popup_cache.clear()
-        self._last_popup_had_key_error = False
-        self._popup.set_active_tab(self._state.last_tab, trigger=False)
-        ax, ay = self._floating_icon.anchor_physical_pos
-        if ax == 0 and ay == 0:
-            ax = ctx.anchor_right_x or ctx.cursor_phys_x
-            ay = ctx.anchor_bottom_y or ctx.cursor_phys_y
-        self._popup.open_for_selection(
-            source_text=ctx.text,
-            is_editable=ctx.is_editable,
-            anchor_phys_x=ax,
-            anchor_phys_y=ay,
-        )
-        self._hooks.popup_visible = True
-        self._start_popup_generation(
-            tab=self._popup.active_tab,
-            target_lang=self._popup.current_target_language,
-            tone=self._popup.current_write_tone,
-            force_refresh=False,
-        )
-
-    # --- Popup Generation, Copy & Replace ---
+        self._popup_flow.open_from_icon(self)
 
     def _cancel_popup_stream(self) -> None:
-        if self._stream_cancel_event is not None:
-            self._stream_cancel_event.set()
-            self._stream_cancel_event = None
-        self._popup_req_id += 1
+        self._popup_flow.cancel_stream(self)
 
-    def _on_popup_request_generation(
-        self, tab: str, target_lang: str, tone: str, force_refresh: bool
-    ) -> None:
+    def _on_popup_request_generation(self, tab: str, target_lang: str, tone: str, force_refresh: bool) -> None:
         self._start_popup_generation(tab, target_lang, tone, force_refresh)
 
     def _start_popup_generation(
@@ -527,352 +263,58 @@ class AppController(QObject):
         persist_tab: bool = True,
         prefer_word_lookup: bool = False,
     ) -> None:
-        ctx = self._active_selection
-        if ctx is None:
-            return
-
-        # Persist last used tab and dropdown options
-        changed = False
-        if persist_tab and self._state.last_tab != tab:
-            self._state.last_tab = tab
-            changed = True
-        if tab == "translate" and self._state.last_target_lang != target_lang:
-            self._state.last_target_lang = target_lang
-            changed = True
-        if tab == "write" and self._state.last_write_tone != tone:
-            self._state.last_write_tone = tone
-            changed = True
-        if changed:
-            save_state(self._state, self._state_path)
-
-        use_word_lookup = prefer_word_lookup or (
-            ctx.gesture == "double_click"
-            and not ctx.is_editable
-            and ctx.process_name in self._config.floating_icon.double_click_translate_processes
-        )
-
-        is_dict_card = False
-        if tab == "translate":
-            system_prompt, src_label, resolved_target = build_translate_prompt(
-                ctx.text,
-                target_lang,
-                self._config.prompts,
-                prefer_word_lookup=use_word_lookup,
-                dictionary_language=self._config.ui.dictionary_language,
-            )
-            is_dict_card = src_label == "dictionary"
-            self._popup.set_context_badges(translate_direction=(src_label, resolved_target))
-            if is_dict_card:
-                self._popup.set_favorite_state(self._dict_store.is_favorite(ctx.text))
-            cache_key = ("dictionary" if is_dict_card else "translate", resolved_target)
-            mode_tag = "popup:dictionary" if is_dict_card else "popup:translate"
-        else:
-            custom_inst = self._popup.current_custom_instruction
-            system_prompt, mode_hint = build_write_prompt(
-                ctx.text,
-                tone,
-                self._config.prompts,
-                custom_instruction=custom_inst,
-            )
-            self._popup.set_context_badges(write_hint=mode_hint)
-            cache_key = ("write", f"{tone}:{custom_inst}")
-            mode_tag = f"popup:write:{tone}"
-
-        self._cancel_popup_stream()
-
-        if not force_refresh and cache_key in self._popup_cache:
-            self._popup.show_cached_result(
-                self._popup_cache[cache_key], is_word_lookup=is_dict_card
-            )
-            return
-
-        # Persistent local dictionary cache: instant 0ms & 0-token lookup for previously queried words!
-        if is_dict_card and not force_refresh:
-            persisted = self._dict_store.get_cached(ctx.text, resolved_target)
-            if persisted:
-                self._popup_cache[cache_key] = persisted
-                self._popup.show_cached_result(
-                    persisted, is_word_lookup=True, status_text=Message("cached")
-                )
-                return
-
-        req_id = self._popup_req_id
-        cancel_event = threading.Event()
-        self._stream_cancel_event = cancel_event
-        self._last_popup_had_key_error = False
-        self._popup.begin_streaming(is_word_lookup=is_dict_card)
-
-        source_text = ctx.text.strip() if is_dict_card else ctx.text
-
-        def _stream_worker() -> None:
-            t0 = time.perf_counter()
-            try:
-                base_url, api_key = self._request_credentials()
-                full_text = self._llm.stream_completion(
-                    system_prompt=system_prompt,
-                    user_text=source_text,
-                    api_key=api_key,
-                    expected_base_url=base_url,
-                    on_chunk=lambda c: self._sig_stream_chunk.emit(req_id, c),
-                    cancel_event=cancel_event,
-                    mode_tag=mode_tag,
-                )
-                elapsed = time.perf_counter() - t0
-                self._sig_stream_done.emit(req_id, full_text, elapsed, cache_key)
-            except LLMError as exc:
-                if exc.code == "cancelled":
-                    return
-                self._sig_stream_error.emit(req_id, exc.code, exc.user_message)
-            except Exception:
-                self._sig_stream_error.emit(req_id, "unknown", Message("generate_error"))
-
-        threading.Thread(
-            target=_stream_worker, name="GlobalRewriter-Stream", daemon=True
-        ).start()
+        self._popup_flow.start_generation(self, tab, target_lang, tone, force_refresh, persist_tab, prefer_word_lookup)
 
     def _on_stream_chunk_main(self, req_id: int, chunk: str) -> None:
-        if req_id != self._popup_req_id or not self._popup.isVisible():
-            return
-        self._popup.append_stream_chunk(chunk)
+        self._popup_flow.stream_chunk(self, req_id, chunk)
 
     def _on_stream_done_main(
         self, req_id: int, full_text: str, elapsed_s: float, cache_key: tuple[str, str]
     ) -> None:
-        if req_id != self._popup_req_id:
-            return
-        self._popup_cache[cache_key] = full_text
-        kind, target = cache_key
-        if kind == "dictionary" and self._active_selection is not None:
-            # A language switch during streaming must not relabel this result.
-            self._dict_store.put_cached(self._active_selection.text, full_text, target)
-        if self._popup.isVisible():
-            self._popup.finish_streaming(full_text, elapsed_s)
+        self._popup_flow.stream_done(self, req_id, full_text, elapsed_s, cache_key)
 
     def _on_stream_error_main(self, req_id: int, code: str, message: str) -> None:
-        if req_id != self._popup_req_id or not self._popup.isVisible():
-            return
-        show_key_btn = code in ("missing_key", "auth")
-        self._last_popup_had_key_error = show_key_btn
-        self._popup.show_error(message, show_key_button=show_key_btn)
+        self._popup_flow.stream_error(self, req_id, code, message)
 
     def _on_popup_copy(self, text: str) -> None:
-        try:
-            # Explicit user Copy SHOULD appear in Windows Clipboard History (Win+V).
-            self._clipboard.write_text(text, exclude_from_history=False)
-        except Exception:
-            self._tray.notify(APP_NAME, tr("copy_error"), is_error=True)
-
-    def _on_popup_replace(self, replacement_text: str) -> None:
-        ctx = self._active_selection
-        if ctx is None or not ctx.is_editable:
-            return
-        self._popup.close_popup()
-
-        def _replace_worker() -> None:
-            try:
-                restore_foreground_window(ctx.root_hwnd)
-                time.sleep(0.07)
-                if not self._uia.verify_selection_intact(ctx.root_hwnd):
-                    self._sig_notify.emit(
-                        APP_NAME,
-                        Message("selection_lost"),
-                        True,
-                    )
-                    return
-                self._clipboard.paste_and_restore(
-                    replacement_text, send_ctrl_v, restore_delay_ms=300
-                )
-                self._last_undo = UndoRecord(
-                    original_text=ctx.text,
-                    replaced_text=replacement_text,
-                    root_hwnd=ctx.root_hwnd,
-                    created_at=time.monotonic(),
-                )
-            except Exception as exc:
-                logger.warning("Popup replace failed: %s", type(exc).__name__)
-                self._sig_notify.emit(APP_NAME, Message("replace_error"), True)
-
-        threading.Thread(
-            target=_replace_worker, name="GlobalRewriter-Replace", daemon=True
-        ).start()
+        self._popup_flow.copy_text(self, text)
 
     def _on_popup_closed(self) -> None:
-        self._hooks.popup_visible = False
-        self._cancel_popup_stream()
+        self._popup_flow.close(self)
 
     def _on_popup_size_changed(self, width: int, height: int) -> None:
-        if (width, height) != (self._state.popup_width, self._state.popup_height):
-            self._state.popup_width = width
-            self._state.popup_height = height
-            save_state(self._state, self._state_path)
+        self._popup_flow.resize(self, width, height)
 
-    # --- Hotkey Direct-Replace & Undo Flow ---
+    def _on_pronounce_word(self, accent: str) -> None:
+        self._popup_flow.pronounce_word(self, accent)
+
+    def _on_toggle_favorite(self, definition_text: str) -> None:
+        self._popup_flow.toggle_favorite(self, definition_text)
+
+    def _on_export_vocab(self) -> None:
+        self._popup_flow.export_vocab(self)
+
+    def _on_popup_replace(self, replacement_text: str) -> None:
+        self._rewrite_flow.replace_from_popup(self, replacement_text)
 
     def _on_hotkey_main(self, action: str) -> None:
-        if self._paused:
-            return
-        self._floating_icon.dismiss()
-        self._hooks.icon_visible = False
-
-        if action == "undo":
-            self.trigger_undo_async()
-        else:
-            mode = resolve_hotkey_mode(action, self._state.active_mode)
-            self.trigger_hotkey_rewrite_async(mode)
+        self._rewrite_flow.on_hotkey(self, action)
 
     def trigger_hotkey_rewrite_async(self, mode: str) -> bool:
         """Start hotkey direct replacement; returns False if another request is already active."""
-        if not self._hotkey_lock.acquire(blocking=False):
-            logger.info("Ignoring hotkey press because a rewrite request is in progress")
-            return False
-
-        def _worker() -> None:
-            try:
-                self._run_hotkey_rewrite_sync(mode)
-            finally:
-                self._hotkey_lock.release()
-
-        threading.Thread(
-            target=_worker, name="GlobalRewriter-Hotkey", daemon=True
-        ).start()
-        return True
+        return self._rewrite_flow.trigger_rewrite(self, mode)
 
     def _run_hotkey_rewrite_sync(self, mode: str) -> None:
-        if is_ime_composing():
-            logger.info("Skipping hotkey rewrite while Chinese IME candidate box is open")
-            return
-
-        fg_hwnd = int(user32.GetForegroundWindow() or 0)
-        root_hwnd = get_root_hwnd(fg_hwnd)
-        if get_window_pid(root_hwnd) == self._own_pid:
-            return
-        if self._uia.is_password_focused():
-            return
-
-        # Step 1-2: Backup -> Clear -> Ctrl+C -> wait <= 500ms -> Read -> Restore immediately.
-        selected_text, _ = self._clipboard.copy_selection(send_ctrl_c, timeout_ms=500)
-        if not selected_text or not selected_text.strip():
-            self._sig_notify.emit(APP_NAME, Message("no_text"), False)
-            return
-
-        max_chars = self._config.floating_icon.max_selection_chars
-        if len(selected_text) > max_chars:
-            self._sig_notify.emit(
-                APP_NAME, Message("too_long", limit=max_chars), True
-            )
-            return
-
-        cx, cy = get_cursor_physical_pos()
-        self._sig_hotkey_busy.emit(True, cx, cy, "")
-
-        try:
-            base_url, api_key = self._request_credentials()
-            system_prompt = build_hotkey_prompt(mode, self._config.prompts)
-            rewritten = self._llm.complete_once(
-                system_prompt=system_prompt,
-                user_text=selected_text,
-                api_key=api_key,
-                expected_base_url=base_url,
-                mode_tag=f"hotkey:{mode}",
-            )
-        except LLMError as exc:
-            # Failure: DO NOT touch original text! Clipboard is already restored.
-            self._sig_hotkey_busy.emit(False, 0, 0, "")
-            self._sig_notify.emit(Message("rewrite_failed"), exc.user_message, True)
-            return
-        except Exception:
-            self._sig_hotkey_busy.emit(False, 0, 0, "")
-            self._sig_notify.emit(
-                Message("rewrite_failed"), Message("rewrite_error"), True
-            )
-            return
-
-        # Success: write result -> Ctrl+V -> restore clipboard after 300ms.
-        try:
-            cur_root = get_root_hwnd(int(user32.GetForegroundWindow() or 0))
-            if root_hwnd and cur_root != root_hwnd:
-                restore_foreground_window(root_hwnd)
-                time.sleep(0.05)
-
-            self._clipboard.paste_and_restore(
-                rewritten, send_ctrl_v, restore_delay_ms=300
-            )
-            self._last_undo = UndoRecord(
-                original_text=selected_text,
-                replaced_text=rewritten,
-                root_hwnd=root_hwnd,
-                created_at=time.monotonic(),
-            )
-        except Exception as exc:
-            logger.warning("Hotkey paste failed: %s", type(exc).__name__)
-            self._sig_notify.emit(
-                Message("replace_failed"), Message("paste_error"), True
-            )
-        finally:
-            self._sig_hotkey_busy.emit(False, 0, 0, "")
+        self._rewrite_flow.rewrite(self, mode)
 
     def trigger_undo_async(self) -> bool:
-        if not self._hotkey_lock.acquire(blocking=False):
-            return False
-
-        def _worker() -> None:
-            try:
-                self._run_undo_sync()
-            finally:
-                self._hotkey_lock.release()
-
-        threading.Thread(
-            target=_worker, name="GlobalRewriter-Undo", daemon=True
-        ).start()
-        return True
+        return self._rewrite_flow.trigger_undo(self)
 
     def _run_undo_sync(self) -> None:
-        if is_ime_composing():
-            return
-        record = self._last_undo
-        if record is None:
-            self._sig_notify.emit(APP_NAME, Message("no_undo"), False)
-            return
+        self._rewrite_flow.undo(self)
 
-        cur_root = get_root_hwnd(int(user32.GetForegroundWindow() or 0))
-        try:
-            # 1. If user already selected text (e.g. re-selected the replaced text), paste original directly.
-            if self._uia.has_active_uia_selection():
-                self._clipboard.paste_and_restore(
-                    record.original_text, send_ctrl_v, restore_delay_ms=300
-                )
-            # 2. If caret is immediately after replaced text in a UIA-capable app, select it and paste original.
-            elif self._uia.try_select_preceding_text(record.replaced_text):
-                time.sleep(0.02)
-                self._clipboard.paste_and_restore(
-                    record.original_text, send_ctrl_v, restore_delay_ms=300
-                )
-            # 3. Fallback for non-UIA apps (WeChat/UE Slate) while still in original window: native Ctrl+Z.
-            elif cur_root == record.root_hwnd:
-                send_ctrl_z()
-            else:
-                self._sig_notify.emit(
-                    APP_NAME,
-                    Message("undo_focus"),
-                    False,
-                )
-                return
-
-            self._last_undo = None
-            logger.info("Undo restored original text (chars=%d)", len(record.original_text))
-        except Exception as exc:
-            logger.warning("Undo failed: %s", type(exc).__name__)
-            self._sig_notify.emit(APP_NAME, Message("undo_error"), True)
-
-    def _on_hotkey_busy_main(
-        self, busy: bool, phys_x: int, phys_y: int, label: str
-    ) -> None:
-        if busy:
-            self._tray.set_status("busy")
-            self._status_pill.show_busy(phys_x, phys_y, label)
-        else:
-            self._status_pill.dismiss()
-            self._tray.set_status("paused" if self._paused else "idle")
+    def _on_hotkey_busy_main(self, busy: bool, phys_x: int, phys_y: int, label: str) -> None:
+        self._rewrite_flow.on_busy(self, busy, phys_x, phys_y, label)
 
     def _on_notify_main(self, title: str, message: str, is_error: bool) -> None:
         if isinstance(title, Message):
@@ -916,52 +358,6 @@ class AppController(QObject):
             self._floating_icon.dismiss()
             self._hooks.icon_visible = False
             self._status_pill.dismiss()
-
-    def _on_pronounce_word(self, accent: str) -> None:
-        ctx = self._active_selection
-        if ctx is None:
-            return
-        play_word_pronunciation_async(
-            ctx.text.strip(),
-            accent=accent,
-            proxy=self._config.api.proxy,
-            online_enabled=self._config.api.online_pronunciation,
-        )
-
-    def _on_toggle_favorite(self, definition_text: str) -> None:
-        ctx = self._active_selection
-        if ctx is None:
-            return
-        starred = self._dict_store.toggle_favorite(ctx.text.strip(), definition_text)
-        self._popup.set_favorite_state(starred)
-        self._tray.set_vocab_count(self._dict_store.favorite_count())
-
-    def _on_export_vocab(self) -> None:
-        if self._dict_store.favorite_count() == 0:
-            self._tray.notify(
-                APP_NAME,
-                tr("vocab_empty"),
-                is_error=False,
-            )
-            return
-        default_name = str(Path.home() / "Desktop" / tr("vocab_file"))
-        file_path, _ = QFileDialog.getSaveFileName(
-            None,
-            f"{APP_NAME} — {tr('export_title')}",
-            default_name,
-            tr("filters"),
-        )
-        if not file_path:
-            return
-        try:
-            count = self._dict_store.export_favorites(Path(file_path))
-            self._tray.notify(
-                APP_NAME,
-                tr("exported", count=count, name=Path(file_path).name),
-                is_error=False,
-            )
-        except Exception:
-            self._tray.notify(APP_NAME, tr("export_error"), is_error=True)
 
     def _on_language_requested(self, preference: str) -> None:
         try:
