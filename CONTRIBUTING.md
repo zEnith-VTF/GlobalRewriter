@@ -2,6 +2,8 @@
 
 Thank you for considering contributing to **GlobalRewriter**! This project prioritizes a **lightweight footprint, native Windows 11 ergonomics, minimal dependencies, and strict privacy**.
 
+Please follow the [Code of Conduct](CODE_OF_CONDUCT.md) in all project spaces. Use the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) to explain your changes and record test results, UI checks and packaging impact.
+
 ## Development Setup
 
 - **OS**: Windows 11 (64-bit recommended, Per-Monitor DPI v2)
@@ -25,7 +27,7 @@ python -m global_rewriter
 Ensure all unit tests pass on Windows before opening a Pull Request:
 
 ```powershell
-.\.venv\Scripts\pytest -v
+.\.venv\Scripts\pytest -v -W error
 ```
 
 When adding features or fixing bugs, please include corresponding unit tests under `tests/`. Network tests must use `httpx.MockTransport` so CI runs completely offline without hitting real endpoints.

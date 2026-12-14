@@ -7,6 +7,7 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 ### Added
 
 - GitHub build provenance attestations for the Windows EXE and `SHA256SUMS.txt`. Release notes now include the EXE's SHA-256, a VirusTotal lookup link and the GitHub CLI verification command.
+- A pull request template with verification and privacy checks, and a Contributor Covenant v2.1 Code of Conduct with private reporting instructions.
 
 ## [1.1.0] - 2026-12-13
 
