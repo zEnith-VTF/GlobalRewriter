@@ -8,21 +8,26 @@ from dataclasses import dataclass
 from PyQt5.QtCore import QSignalBlocker, QPointF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 
 from global_rewriter import APP_NAME
-from global_rewriter.config import ApiConfig, UiConfig
+from global_rewriter.config import ApiConfig, DictionaryConfig, UiConfig
+from global_rewriter.ecdict_store import ECDictStore
 from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
 from global_rewriter.secrets_store import (
@@ -30,8 +35,10 @@ from global_rewriter.secrets_store import (
     delete_api_key,
     get_api_key,
     mask_api_key,
+    provider_slot_for_url,
     set_api_key,
 )
+from global_rewriter.ui.dictionary_panel import DictionaryPanel
 from global_rewriter.win32_dpi import apply_win11_dark_rounded
 
 
@@ -78,7 +85,7 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
 )
 
 SETTINGS_DARK_QSS = """
-QDialog {
+QDialog, QWidget#SettingsBody, QScrollArea {
     background-color: #212224;
     color: #ECEEF0;
     font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
@@ -197,6 +204,7 @@ class SettingsDialog(QDialog):
     def __init__(
         self, api_config: ApiConfig, parent=None, *, ui_config: UiConfig | None = None,
         local_api_key: str | None = None,
+        dictionary_config: DictionaryConfig | None = None, offline_store: ECDictStore | None = None,
     ) -> None:
         super().__init__(parent)
         self._initial_cfg = api_config
@@ -213,6 +221,10 @@ class SettingsDialog(QDialog):
         self.result_model = api_config.model
         self.result_proxy = api_config.proxy
         self.result_online_pronunciation = api_config.online_pronunciation
+        self._dictionary_config = dictionary_config or DictionaryConfig()
+        self._offline_store = offline_store or ECDictStore()
+        self.result_offline_enabled = self._dictionary_config.offline_enabled
+        self._closing = False
         self.api_key_changed = False
 
         self.setWindowFlags(
@@ -232,6 +244,8 @@ class SettingsDialog(QDialog):
         self.retranslate()
         language_events.changed.connect(self.retranslate)
 
+        height = QApplication.primaryScreen().availableGeometry().height()
+        self.resize(700, min(620, max(380, height - 80)))
         self.winId()
         apply_win11_dark_rounded(int(self.winId()), border_rgb=(55, 57, 62))
 
@@ -305,6 +319,7 @@ class SettingsDialog(QDialog):
         key_row.addWidget(self._key_clear_btn)
 
         self._key_status_label = QLabel("", self)
+        self._key_status_label.setTextFormat(Qt.PlainText)
         self._key_status_label.setObjectName("SubHint")
         self._key_status_label.setWordWrap(True)
         key_col.addLayout(key_row)
@@ -325,7 +340,24 @@ class SettingsDialog(QDialog):
         self._online_pronunciation = QCheckBox(self)
         form.addRow(self._online_pronunciation)
 
-        root.addLayout(form)
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        body.setObjectName("SettingsBody")
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 8, 0)
+        body_layout.addLayout(form)
+        self._dictionary_panel = DictionaryPanel(
+            self._offline_store, self._dictionary_config, _DarkChevronCombo(body), body
+        )
+        self._dictionary_panel.download.clicked.connect(
+            lambda: self._dictionary_panel.start(proxy=self._proxy_edit.text().strip())
+        )
+        body_layout.addWidget(self._dictionary_panel)
+        body_layout.addStretch()
+        self._scroll.setWidget(body)
+        root.addWidget(self._scroll, 1)
 
         # Test connection strip
         test_row = QHBoxLayout()
@@ -359,12 +391,25 @@ class SettingsDialog(QDialog):
         self._save_btn.setCursor(Qt.PointingHandCursor)
         self._save_btn.setDefault(True)
         self._save_btn.clicked.connect(self._on_save)
+        self._dictionary_panel.busy_changed.connect(self._pack_busy_changed)
 
         footer.addWidget(self._open_cfg_btn)
         footer.addStretch(1)
         footer.addWidget(self._cancel_btn)
         footer.addWidget(self._save_btn)
         root.addLayout(footer)
+
+    def _pack_busy_changed(self, busy: bool) -> None:
+        self._save_btn.setEnabled(not busy)
+        if self._closing and not busy:
+            super().reject()
+
+    def reject(self) -> None:
+        if self._dictionary_panel.busy:
+            self._closing = True
+            self._dictionary_panel.cancel()
+            return
+        super().reject()
 
     def _load_initial_values(self) -> None:
         self._suppress_preset_sync = True
@@ -403,6 +448,7 @@ class SettingsDialog(QDialog):
         self._http_warning.setVisible(needs_http_warning(url))
 
     def retranslate(self) -> None:
+        self._dictionary_panel.retranslate()
         self.setWindowTitle(f"{APP_NAME} — {tr('settings')}")
         self._title.setText(tr("settings"))
         for key, label in self._form_labels.items():
@@ -442,13 +488,21 @@ class SettingsDialog(QDialog):
     def _on_endpoint_changed(self, url: str) -> None:
         # Never carry an unsaved credential across endpoints.
         self._key_edit.clear()
-        if is_loopback_url(url) != self._local:
-            self._refresh_key_status()
+        self._key_toggle_btn.setChecked(False)
+        with QSignalBlocker(self._preset_combo):
+            index = next(
+                (i for i, preset in enumerate(PROVIDER_PRESETS) if preset.base_url == url.strip().rstrip("/")),
+                len(PROVIDER_PRESETS) - 1,
+            )
+            self._preset_combo.setCurrentIndex(index)
+        self._refresh_key_status()
 
     def _refresh_key_status(self) -> None:
-        self._local = is_loopback_url(self._base_url_edit.text())
+        url = self._base_url_edit.text()
+        self._local = is_loopback_url(url)
+        self._key_clear_btn.setEnabled(self._local or bool(provider_slot_for_url(url)))
         self._key_edit.setPlaceholderText(tr("key_optional" if self._local else "key_keep"))
-        key, source = (None, "local") if self._local else get_api_key()
+        key, source = (None, "local") if self._local else get_api_key(url)
         if source == "local":
             self._key_status = Message("key_local")
         elif source == "env":
@@ -479,8 +533,7 @@ class SettingsDialog(QDialog):
         preset: ProviderPreset = self._preset_combo.itemData(index)
         if not preset:
             return
-        if preset.base_url:
-            self._base_url_edit.setText(preset.base_url)
+        self._base_url_edit.setText(preset.base_url)
         if preset.models:
             self._populate_models(preset.models, preset.models[0])
 
@@ -490,19 +543,17 @@ class SettingsDialog(QDialog):
 
     def _effective_api_key_for_probe(self) -> str | None:
         typed = self._key_edit.text().strip()
-        if typed:
-            return typed
         if self._local:
-            return None
-        stored, _ = get_api_key()
-        return stored
+            return typed or None
+        stored, source = get_api_key(self._base_url_edit.text())
+        return stored if source == "env" else typed or stored
 
     def _on_clear_key(self) -> None:
         if self._local:
             self._key_edit.clear()
             return
         try:
-            delete_api_key()
+            delete_api_key(self._base_url_edit.text())
             self._key_edit.clear()
             self.api_key_changed = True
             self._refresh_key_status()
@@ -589,7 +640,7 @@ class SettingsDialog(QDialog):
             self.result_local_api_key = new_key or None
         elif new_key:
             try:
-                set_api_key(new_key)
+                set_api_key(new_key, base_url)
                 self.api_key_changed = True
             except Exception:
                 QMessageBox.critical(self, APP_NAME, tr("key_save_error"))
@@ -599,6 +650,7 @@ class SettingsDialog(QDialog):
         self.result_model = model
         self.result_proxy = proxy
         self.result_online_pronunciation = self._online_pronunciation.isChecked()
+        self.result_offline_enabled = self._dictionary_panel.enabled.isChecked()
         self.result_ui_language = self._ui_language_combo.currentData()
         self.result_dictionary_language = self._dictionary_language_combo.currentData()
         self.accept()

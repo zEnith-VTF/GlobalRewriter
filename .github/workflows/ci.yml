@@ -6,9 +6,16 @@ on:
   pull_request:
     branches: [main, master]
 
+permissions:
+  contents: read
+
+env:
+  PYTHONHASHSEED: "0"
+
 jobs:
   test-windows:
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,13 +26,63 @@ jobs:
           python-version: "3.11"
           cache: "pip"
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+            requirements.lock
+            requirements-dev.lock
 
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+        run: "python -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:"
 
-      - name: Run unit tests
-        run: pytest -v
+      - name: Lint Python
+        run: ruff check src tests scripts
+
+      - name: Validate example configuration and GitHub YAML
+        shell: python
+        run: |
+          import tomllib
+          from pathlib import Path
+          import yaml
+
+          with Path("config.example.toml").open("rb") as stream:
+              tomllib.load(stream)
+          for path in sorted(Path(".github").rglob("*.yml")):
+              print(path)
+              if not isinstance(yaml.safe_load(path.read_text(encoding="utf-8")), dict):
+                  raise ValueError(f"Expected a YAML mapping in {path}")
+
+      - name: Run tests with coverage
+        run: pytest -v -W error --cov=global_rewriter --cov-report=term-missing --cov-report=xml --cov-fail-under=83
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-windows-py311
+          path: coverage.xml
+          if-no-files-found: ignore
+
+  build-smoke-windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.lock
+
+      - name: Install dependencies
+        run: "python -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:"
+
+      - name: Build single-file executable
+        shell: pwsh
+        run: |
+          $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
+          if ($LASTEXITCODE -or $env:SOURCE_DATE_EPOCH -notmatch '^\d+$') { throw 'Missing commit timestamp' }
+          pyinstaller --clean --noconfirm GlobalRewriter.spec
+
+      - name: Check archive size, exclude PIL and smoke-test the Qt event loop
+        run: python scripts/smoke_test.py

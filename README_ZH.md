@@ -9,9 +9,9 @@
 [![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
-[![Portable EXE 27.773 MB](https://img.shields.io/badge/Portable%20EXE-27.773%20MB-1262D6)](#footprint)
-[![Private commit 36.234 MiB](https://img.shields.io/badge/Private%20commit-36.234%20MiB-1262D6)](#footprint)
-[![147 tests](https://img.shields.io/badge/Tests-147%20passed-22863A)](#source)
+[![Portable EXE 28.718 MB](https://img.shields.io/badge/Portable%20EXE-28.718%20MB-1262D6)](#footprint)
+[![Private commit 37.070 MiB](https://img.shields.io/badge/Private%20commit-37.070%20MiB-1262D6)](#footprint)
+[![529 tests](https://img.shields.io/badge/Tests-529%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
@@ -39,7 +39,7 @@
 
 已有 API Key 或已下载本地模型时，以下任一路径约需两分钟。使用发布版时，请从[同一次发布](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)下载 `GlobalRewriter.exe` 和 `SHA256SUMS.txt`，[校验文件](#verify)后启动。单文件包无需安装 Python。右键托盘图标，打开**设置与切换模型…**。
 
-**测试前先核对服务商。** 远程预设共用一份凭据。`REWRITER_API_KEY` 的优先级高于 Windows 凭据管理器。远程接口留空会保留已存的 Key，拉取模型、测试或保存前请核对凭据。本机回环地址不会使用这两种云端凭据。
+**测试前先核对服务商。** Windows 凭据管理器为每个官方预设和每个自定义来源（协议、主机、端口）分别保存 Key。留空会保留当前服务商的 Key。旧共享密钥只会迁到首次配置的远程服务商，且仅在对应槽位为空时迁移。**`REWRITER_API_KEY` 会覆盖所有远程服务商的已存密钥。** 本机回环地址不会使用这两种云端凭据。
 
 ### 1. DeepSeek、OpenAI 或 Gemini
 
@@ -64,8 +64,10 @@ ollama pull qwen2.5:7b
 ## 日常使用
 
 - **翻译**可自动判断中英互译方向，也可以指定目标语言或自定义语言。结果流式显示在可调大小的双页签弹窗中。只读选区可复制，替换按钮禁用。
-- **写作**可把中文改写成英文，或润色英文。可以选择地道、正式、随意、只修语法，也可以输入临时指令后按回车。**对比**逐词标出改动，复制和替换只输出干净文本。
-- **词典**在支持的浏览器页面双击单个英文单词时触发，目标语言须为自动或与释义语言一致。命中缓存可省去模型请求。点星标后，可在托盘选择**导出单词本**，生成 Markdown、UTF-8 CSV 或供 Anki 导入的 TSV 文件。
+- **写作**默认使用**同语言润色**，保留原文语言。选择**英语**可沿用中译英改写或英文润色，也可选**简体中文**或 `[translation].target_languages` 中的其他语言。写作与翻译分别记住语言选择。可以选择地道、正式、随意、只修语法，也可以输入临时指令后按回车。**对比**逐词标出改动，复制和替换只输出干净文本。
+- **词典**在支持的浏览器页面双击单个英文单词时触发，目标语言须为自动或与释义语言一致。*ran* 和 *running* 等词形共用原型 *run* 的缓存释义和收藏状态。点星标即可收藏。旧单词本会在下次变更时升级并保留原始记录。
+- 托盘的**导出单词本**支持 Markdown、UTF-8 CSV 或 [Anki TSV](https://docs.ankiweb.net/manual/importing/text-files#file-headers)。在 Anki 2.1.54 或更高版本中导入时，将前五列依次映射到单词、音标、词性、释义和例句字段。文件头已将第六列指定为标签。
+- 设置中的**离线词库 (ECDICT)** 支持在词库发布后下载精简高频档或完整词典档，也可导入兼容的 `.sqlite` 或 `.sqlite.gz`。安装位置为 `%LOCALAPPDATA%\GlobalRewriter\dicts\ecdict.sqlite`。本地命中无需密钥。点**AI 详解**会向当前模型请求例句、搭配和辨析。未命中仍走原有缓存和模型流程。参见[词库构建说明](CONTRIBUTING.md#building-optional-ecdict-packs)。
 - 托盘**语言 / Language** 和设置页**界面语言**支持即时切换英文、简体中文或跟随系统。中文 Windows 区域默认简体中文，其他区域默认英文。**词典释义语言**可跟随界面或固定为中、英文。切换语言保留已打开的结果，不发起新请求。要获取新语言的释义，请点重新生成。
 - 通过**高级配置 (config.toml)** 可调整提示词、服务商、快捷键、划词延迟与应用排除列表。手动编辑后点托盘的**重新加载配置**。客户端支持 OpenAI 兼容的 Chat Completions、模型列表和自动代理刷新。参见[配置模板](config.example.toml)。
 
@@ -75,6 +77,8 @@ ollama pull qwen2.5:7b
 | `Ctrl+Alt+F` / `Ctrl+Alt+G` | 正式英文 / 润色英文 |
 | `Ctrl+Alt+Z` | 在原窗口撤销上一次替换 |
 | `Ctrl+Enter` / `Esc` | 在弹窗中替换可编辑选区 / 关闭弹窗 |
+
+快捷键默认输出英语，独立于写作页签。在 `config.toml` 的 `[hotkeys]` 下设置 `output_language = "same"` 可按原文语言润色，也可用 `"ja"` 等目标语言。保存后从托盘重载配置。改回 `"en"` 即可使用原来的英文提示词。
 
 ```toml
 [ui]
@@ -100,7 +104,9 @@ online_pronunciation = true
 
 在 `%APPDATA%\GlobalRewriter\` 下，`config.toml` 保存设置与提示词，`state.json` 保存界面选择，`dict_cache.json` 按语言缓存单词与释义，`vocabulary.json` 保存收藏。旧版无前缀缓存按中文释义读取。这些文件可能含可直接阅读的私人内容。`logs\rewriter.log` 记录脱敏诊断信息，分享片段前仍需人工检查。
 
-请使用 Windows 凭据管理器或 `REWRITER_API_KEY`。TOML 中的明文 `api_key` 会被忽略并告警，误填后仍需自行移除。**远程 `http://` 接口会明文传输 Key 和选中文本。** 设置页会警告但允许保存。远程服务请使用 HTTPS。`localhost`、`127.0.0.1`、`[::1]` 等本机回环地址不显示该告警。详见 [SECURITY.md](SECURITY.md)。
+从托盘菜单选择**导出诊断信息…**，可将运行环境版本、部分配置和最近最多 100 行脱敏日志保存为本地文本文件。程序不会自动发送报告。分享前请检查接口域名、模型名称和快捷键等信息。
+
+TOML 中的明文 `api_key` 会被忽略。启动或重新加载时可确认清除，也可以迁入当前远程服务商的空槽位。请另行检查 `config.toml.v1.bak`，并轮换可能已暴露的密钥。**远程 `http://` 接口会明文传输 Key 和选中文本。** 设置页会警告但允许保存。远程服务请使用 HTTPS。`localhost`、`127.0.0.1`、`[::1]` 等本机回环地址不显示该告警。详见 [SECURITY.md](SECURITY.md)。
 
 <a id="verify"></a>
 ## 未签名程序、SmartScreen 与校验
@@ -122,6 +128,20 @@ if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
 
 匹配表示文件与公布的校验值一致，不能单独证明发布者身份。可查看[公开发布构建日志](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/release.yml)和[工作流](.github/workflows/release.yml)，也可[运行源码](#source)。
 
+### 构建来源证明
+
+从 v1.2.0 起，发布工作流会为 `GlobalRewriter.exe` 和 `SHA256SUMS.txt` 生成 [GitHub 制品证明](https://docs.github.com/en/actions/concepts/security/artifact-attestations)。在下载目录中使用 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) 验证 EXE。
+
+```powershell
+gh attestation verify .\GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
+```
+
+带签名的 SLSA 构建来源证明可确认这份 EXE 由本仓库的公开 GitHub Actions 工作流基于哪个源码提交构建。上面的命令会核对仓库。要限定到某个发布版本的提交，请追加 `--source-digest <commit-sha>`，将占位符替换为该提交的完整 Git 哈希。EXE 本身没有商业 Authenticode 代码签名，SmartScreen 仍可能提示风险。
+
+### VirusTotal 公开扫描报告
+
+从 v1.2.0 起，每个 Release 页面都会附上 VirusTotal 查询链接。也可以在 `SHA256SUMS.txt` 中找到 `GlobalRewriter.exe` 对应的 64 个十六进制字符，用它们替换 `https://www.virustotal.com/gui/file/<sha256>` 中的 `<sha256>` 后访问。查询只需哈希。新版本可能尚未收录，扫描未发现威胁也不能保证文件安全。
+
 ## 工作流对照
 
 以下依据各项目链接中的公开说明整理。**—** 表示未确认该项完整能力。浏览器扩展与可安装第三方插件的生态分别看待。没有进行跨产品内存跑分。
@@ -139,36 +159,46 @@ if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
 
 托盘应用使用五个直接运行时依赖。PyQt5 构建界面，httpx 流式获取模型响应，keyring 对接 Windows 凭据管理器，comtypes 与 pywin32 连接系统能力。客户端使用 Win32 输入钩子、UI Automation 和逐显示器 DPI 感知，无内嵌浏览器引擎。
 
-以下为 **v1.1.0** 本地构建的一次实测结果。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
+以下为 **v1.2.0** 本地构建的一次实测结果。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
 
 | 指标 | 实测结果 |
 | --- | --- |
-| 单文件 EXE | 27,772,511 字节，换算后约 26.486 MiB 或 27.773 MB |
-| [私有提交内存](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,994,496 字节（36.234 MiB） |
-| [工作集](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64)相加 | 77,332,480 字节（73.750 MiB） |
-| 按整机归一化的空闲 CPU | 稳定 18 秒后采样 8.014 秒，观测值 0.000000% |
+| 单文件 EXE | 28,718,051 字节，换算后约 27.388 MiB 或 28.718 MB |
+| [私有工作集](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 35,020,800 字节（33.398 MiB） |
+| [私有提交内存](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 38,871,040 字节（37.070 MiB） |
+| [工作集](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64)相加 | 79,151,104 字节（75.484 MiB） |
+| 按整机归一化的空闲 CPU | 稳定 18 秒后采样 8.016 秒，观测值 0.008122% |
 
-[测量脚本](scripts/measure_footprint.ps1)在 `build/footprint/` 下使用隔离配置。托盘与钩子已加载，暂停输入处理，不注册快捷键，跳过凭据和开机自启状态查询。期间不执行翻译，Qt 事件循环在 30 秒后正常退出。统计包括单文件启动器和 GUI 子进程。`PrivateMemorySize64` 为私有提交字节，可能包含已换出的内存。`WorkingSet64` 为驻留页面，相加可能重复计算共享页。内存取采样结束时的快照。CPU 为两个进程的 CPU 时间增量之和除以实际采样时长和逻辑处理器数，再乘 100。本次未测到 CPU 时间增量，其他运行条件下可能不同。
+[测量脚本](scripts/measure_footprint.ps1)在 `build/footprint/` 下使用隔离配置。托盘与钩子已加载，暂停输入处理，不注册快捷键，跳过凭据和开机自启状态查询。期间不执行翻译，Qt 事件循环在 30 秒后正常退出。统计包括单文件启动器和 GUI 子进程。私有工作集只计算驻留的私有内存页。`PrivateMemorySize64` 为私有提交字节，可能包含已换出的内存。`WorkingSet64` 为驻留页面，相加可能重复计算共享页。内存取采样结束时的快照。CPU 为两个进程的 CPU 时间增量之和除以实际采样时长和逻辑处理器数，再乘 100。本次采样的两个进程共计使用 0.015625 秒 CPU 时间，其他运行条件下可能不同。
+
+两档可选词库均由 [ECDICT 的 MIT 许可数据](https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a) 构建，单独分发。下表为词库版本 `ecdict-v1` 的实测数据。上面的 EXE 大小和空闲基准均未计入词库。
+
+| 词库 | 词条数 | 下载大小（gzip） | 安装大小（SQLite） |
+| --- | ---: | ---: | ---: |
+| 精简高频档 | 59,137 | 7,054,610 字节 | 13,606,912 字节 |
+| 完整词典档 | 770,611 | 39,196,369 字节 | 90,746,880 字节 |
 
 <a id="source"></a>
 ## 从源码运行、测试与复现
 
-使用 Windows 11、Python 3.11+ 与 PowerShell。请先检出希望评估的源码版本。
+使用 Windows 11、Python 3.11 x64 和 PowerShell 复现锁定的依赖环境。请先检出希望评估的源码版本。
 
 ```powershell
 git clone https://github.com/zEnith-VTF/GlobalRewriter.git
 cd GlobalRewriter
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements.lock --only-binary=:all:
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-先从托盘退出程序。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。v1.1.0 通过 **147 项测试**，包含 Windows 集成测试。
+如果正在运行输出目录中的程序，请先从托盘退出该程序再重新打包。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。v1.2.0 通过 **529 项测试**，包含 Windows 集成测试。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:
 .\.venv\Scripts\python.exe -m pytest -v -W error
+$env:PYTHONHASHSEED = "0"
+$env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
 .\.venv\Scripts\python.exe -m PyInstaller --clean --noconfirm GlobalRewriter.spec
 .\scripts\measure_footprint.ps1
 ```

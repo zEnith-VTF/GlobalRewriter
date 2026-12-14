@@ -9,12 +9,25 @@ import re
 import shutil
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from global_rewriter.i18n import LANGUAGES, STRINGS, resolve_language
-from global_rewriter.language import TARGET_IDS, target_id
+from global_rewriter.i18n import LANGUAGES, STRINGS, resolve_language, tr
+from global_rewriter.language import TARGET_IDS, target_id, write_language_id, write_language_options
+from global_rewriter.logging_setup import register_secret
+from global_rewriter.migrations import (
+    CURRENT_CONFIG_SCHEMA_VERSION,
+    UnsupportedSchema,
+    atomic_write,
+    encode_toml,
+    load_state_data,
+    migrate_config,
+    read_writable_config,
+    schema_version,
+    state_bytes,
+)
 from global_rewriter import APP_NAME
 
 logger = logging.getLogger("global_rewriter.config")
@@ -93,12 +106,27 @@ DEFAULT_WORD_LOOKUP_PROMPT = (
     "    <concise Chinese translation of the example>"
 )
 
-DEFAULT_WORD_LOOKUP_EN_PROMPT = """You are a concise English dictionary. For the user's English word, write only in English, using plain text without Markdown stars or code fences. Give UK and US IPA, up to three common parts of speech with clear, short English definitions, and one natural English example. Use this format:
-<word>   UK /.../   US /.../
+_WRITE_RULES = (
+    "Preserve meaning, technical terms, code, proper names, URLs, @mentions, emoji and line breaks. "
+    "Output only the revised text, without explanations, prefixes or surrounding quotes."
+)
+DEFAULT_WRITE_SAME_LANGUAGE_PROMPT = (
+    "Revise the text in the same language as the input. Do not translate it. "
+    "For mixed-language text, keep each passage in its original language. {tone_instruction} "
+    + _WRITE_RULES
+)
+DEFAULT_WRITE_TARGET_PROMPT = (
+    "Write naturally in {target_lang}. Translate only if needed. {tone_instruction} " + _WRITE_RULES
+)
 
-<pos>. <short English definition>
-
-e.g. <one natural English sentence>"""
+DEFAULT_WORD_LOOKUP_EN_PROMPT = (
+    "You are a concise English dictionary. For the user's English word, write only in English, "
+    "using plain text without Markdown stars or code fences. Give UK and US IPA, up to three common "
+    "parts of speech with clear, short English definitions, and one natural English example. Use this format:\n"
+    "<word>   UK /.../   US /.../\n\n"
+    "<pos>. <short English definition>\n\n"
+    "e.g. <one natural English sentence>"
+)
 
 DEFAULT_DOUBLE_CLICK_TRANSLATE_PROCESSES: tuple[str, ...] = (
     "chrome.exe",
@@ -164,6 +192,7 @@ class HotkeyConfig:
     formal: str = "Ctrl+Alt+F"
     polish: str = "Ctrl+Alt+G"
     undo: str = "Ctrl+Alt+Z"
+    output_language: str = "en"
 
 
 @dataclass(frozen=True)
@@ -178,6 +207,12 @@ class UiConfig:
 
 
 @dataclass(frozen=True)
+class DictionaryConfig:
+    offline_enabled: bool = True
+    pack_manifest_url: str = ""
+
+
+@dataclass(frozen=True)
 class PromptsConfig:
     idiomatic: str = DEFAULT_IDIOMATIC_PROMPT
     formal: str = DEFAULT_FORMAL_PROMPT
@@ -189,6 +224,8 @@ class PromptsConfig:
     translate: str = DEFAULT_TRANSLATE_PROMPT
     word_lookup: str = DEFAULT_WORD_LOOKUP_PROMPT
     word_lookup_en: str = DEFAULT_WORD_LOOKUP_EN_PROMPT
+    write_same_language: str = DEFAULT_WRITE_SAME_LANGUAGE_PROMPT
+    write_target: str = DEFAULT_WRITE_TARGET_PROMPT
 
 
 @dataclass(frozen=True)
@@ -199,6 +236,11 @@ class AppConfig:
     translation: TranslationConfig = field(default_factory=TranslationConfig)
     prompts: PromptsConfig = field(default_factory=PromptsConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    dictionary: DictionaryConfig = field(default_factory=DictionaryConfig)
+    schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
+    has_plaintext_api_key: bool = False
+    plaintext_nonempty: bool = False
+    loaded_from_disk: bool = field(default=True, compare=False)
 
 
 @dataclass
@@ -212,6 +254,9 @@ class UiState:
     double_click_auto_translate: bool | None = None
     popup_width: int = 420
     popup_height: int = 300
+    schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
+    legacy_key_slot: str = ""  # First configured remote slot or "done". Never the credential.
+    last_write_lang: str = "same"
 
 
 def get_app_data_dir() -> Path:
@@ -249,10 +294,14 @@ def _render_fallback_toml() -> str:
     nc = ", ".join(f'"{p}"' for p in DEFAULT_NO_CLIPBOARD_PROCESSES)
     langs = ", ".join(f'"{x}"' for x in DEFAULT_TARGET_LANGUAGES)
     return (
-        "# GlobalRewriter settings. Never store API keys here.\n\n"
+        "# GlobalRewriter settings. Never store API keys here.\n"
+        f"schema_version = {CURRENT_CONFIG_SCHEMA_VERSION}\n\n"
         "[ui]\n"
         'ui_language = "auto"\n'
         'dictionary_language = "auto"\n\n'
+        "[dictionary]\n"
+        "offline_enabled = true\n"
+        'pack_manifest_url = ""\n\n'
         "[api]\n"
         'base_url = "https://api.openai.com/v1"\n'
         'model = "gpt-4o-mini"\n'
@@ -272,7 +321,8 @@ def _render_fallback_toml() -> str:
         'idiomatic = "Ctrl+Alt+E"\n'
         'formal = "Ctrl+Alt+F"\n'
         'polish = "Ctrl+Alt+G"\n'
-        'undo = "Ctrl+Alt+Z"\n\n'
+        'undo = "Ctrl+Alt+Z"\n'
+        'output_language = "en"\n\n'
         "[translation]\n"
         f"target_languages = [{langs}]\n\n"
         "[prompts]\n"
@@ -283,6 +333,8 @@ def _render_fallback_toml() -> str:
         f'formal_en = """{DEFAULT_FORMAL_EN_PROMPT}"""\n'
         f'grammar_en = """{DEFAULT_GRAMMAR_EN_PROMPT}"""\n'
         f'grammar_zh = """{DEFAULT_GRAMMAR_ZH_PROMPT}"""\n'
+        f'write_same_language = """{DEFAULT_WRITE_SAME_LANGUAGE_PROMPT}"""\n'
+        f'write_target = """{DEFAULT_WRITE_TARGET_PROMPT}"""\n'
         f'translate = """{DEFAULT_TRANSLATE_PROMPT}"""\n'
         f'word_lookup = """{DEFAULT_WORD_LOOKUP_PROMPT}"""\n'
         f'word_lookup_en = """{DEFAULT_WORD_LOOKUP_EN_PROMPT}"""\n'
@@ -358,7 +410,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
     except Exception as exc:
         warnings.append(STRINGS[resolve_language()]["config_error"])
         logger.error("Failed to parse config.toml: %s", type(exc).__name__)
-        return AppConfig(), warnings
+        return AppConfig(loaded_from_disk=False), warnings
 
     ui_raw = data.get("ui") if isinstance(data.get("ui"), dict) else {}
     ui_cfg = UiConfig(
@@ -366,9 +418,24 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         dictionary_language=_language_option(ui_raw.get("dictionary_language")),
     )
     api_raw = data.get("api") if isinstance(data.get("api"), dict) else {}
-    if isinstance(api_raw, dict) and str(api_raw.get("api_key", "")).strip():
-        warnings.append(STRINGS[resolve_language(ui_cfg.ui_language)]["plaintext"])
-        logger.warning("Plaintext api_key entry in config.toml was ignored")
+    plaintext = _as_optional_str(api_raw.get("api_key"), "")
+    if plaintext:
+        register_secret(plaintext)
+    messages = STRINGS[resolve_language(ui_cfg.ui_language)]
+    try:
+        migrate_config(target, raw_bytes, data)
+        version = CURRENT_CONFIG_SCHEMA_VERSION
+    except UnsupportedSchema as exc:
+        version = data["schema_version"] if exc.args[0] == "schema_newer" else 0
+        warnings.append(messages[exc.args[0]].format(file="config.toml"))
+        logger.warning("%s", warnings[-1])
+    except (OSError, ValueError):
+        version = 1
+        warnings.append(messages["migration_error"].format(file="config.toml"))
+        logger.warning("%s", warnings[-1])
+    if "api_key" in api_raw:
+        warnings.append(messages["plaintext"])
+        logger.warning("Ignored a plaintext credential field in config.toml")
 
     api_cfg = ApiConfig(
         base_url=_as_str(api_raw.get("base_url"), ApiConfig.base_url).rstrip("/"),
@@ -411,6 +478,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         formal=_as_str(hk_raw.get("formal"), HotkeyConfig.formal),
         polish=_as_str(hk_raw.get("polish"), HotkeyConfig.polish),
         undo=_as_str(hk_raw.get("undo"), HotkeyConfig.undo),
+        output_language=write_language_id(hk_raw.get("output_language"), fallback="en"),
     )
 
     tr_raw = (
@@ -437,8 +505,11 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         translate=_as_str(pr_raw.get("translate"), DEFAULT_TRANSLATE_PROMPT),
         word_lookup=_as_str(pr_raw.get("word_lookup"), DEFAULT_WORD_LOOKUP_PROMPT),
         word_lookup_en=_as_str(pr_raw.get("word_lookup_en"), DEFAULT_WORD_LOOKUP_EN_PROMPT),
+        write_same_language=_as_str(pr_raw.get("write_same_language"), DEFAULT_WRITE_SAME_LANGUAGE_PROMPT),
+        write_target=_as_str(pr_raw.get("write_target"), DEFAULT_WRITE_TARGET_PROMPT),
     )
 
+    dictionary = data.get("dictionary") if isinstance(data.get("dictionary"), dict) else {}
     return (
         AppConfig(
             api=api_cfg,
@@ -447,9 +518,91 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
             translation=tr_cfg,
             prompts=pr_cfg,
             ui=ui_cfg,
+            dictionary=DictionaryConfig(
+                offline_enabled=_as_bool(dictionary.get("offline_enabled"), True),
+                pack_manifest_url=_as_optional_str(dictionary.get("pack_manifest_url"), ""),
+            ),
+            schema_version=version,
+            has_plaintext_api_key="api_key" in api_raw,
+            plaintext_nonempty=bool(plaintext),
         ),
         warnings,
     )
+
+
+_PLAINTEXT_FIELD = re.compile(
+    r"""(?m)^[ \t]*(?:(?:api|"api"|'api')[ \t]*\.[ \t]*)?(?:api_key|"api_key"|'api_key')[ \t]*=[ \t]*"""
+)
+
+
+def _without_api_key(text: str, data: dict) -> str:
+    """Accept a removal only if TOML says precisely the intended field disappeared."""
+    api = data["api"].copy()
+    original = api.pop("api_key")
+    expected = {**data, "api": api}
+    for match in _PLAINTEXT_FIELD.finditer(text):
+        # Find the entire value, including triple-quoted strings and embedded hashes.
+        for end in re.finditer(r"(?m)(?:\r?\n|\Z)", text[match.end():]):
+            pos = match.end() + end.start()
+            value = text[match.end():pos]
+            try:
+                if tomllib.loads("value = " + value).get("value") != original:
+                    break
+            except tomllib.TOMLDecodeError:
+                if not value.startswith(('"""', "'" * 3, "[", "{")):
+                    break
+                continue
+            comment = ""
+            for marker in re.finditer("#", value):
+                try:
+                    if tomllib.loads("value = " + value[:marker.start()]).get("value") == original:
+                        comment = value[marker.start():]
+                        break
+                except tomllib.TOMLDecodeError:
+                    continue
+            tail = pos if comment else match.end() + end.end()
+            candidate = text[:match.start()] + comment + text[tail:]
+            try:
+                parsed = tomllib.loads(candidate)
+            except tomllib.TOMLDecodeError:
+                break
+            if not api:
+                parsed.setdefault("api", {})
+            if parsed == expected:
+                return candidate
+            break
+    raise ValueError("Cannot safely remove this credential field")
+
+
+def scrub_plaintext_api_key_in_config(
+    config_path: Path,
+    *,
+    expected: bytes | None = None,
+    expected_url: str | None = None,
+    move: Callable[[str], None] | None = None,
+) -> bool:
+    """Remove only a confirmed [api] key, verifying a requested transfer before removal."""
+    raw = config_path.read_bytes()
+    if expected is not None and raw != expected:
+        raise OSError("Configuration changed since confirmation")
+    data = tomllib.loads(raw.decode("utf-8-sig"))
+    schema_version(data)
+    api = data.get("api")
+    if not isinstance(api, dict) or "api_key" not in api:
+        return False
+    if expected_url is not None and _as_str(api.get("base_url"), ApiConfig.base_url).rstrip("/") != expected_url:
+        raise ValueError("Provider changed since configuration was loaded")
+    raw = migrate_config(config_path, raw, data)
+    text = raw.decode("utf-8-sig")
+    updated = _without_api_key(text, tomllib.loads(text))
+    if move is not None:
+        cleaned = _as_optional_str(api["api_key"], "")
+        if not cleaned:
+            raise ValueError("Empty plaintext credential")
+        register_secret(cleaned)
+        move(cleaned)
+    atomic_write(config_path, encode_toml(updated, raw), expected=raw)
+    return True
 
 
 def _toml_quote(value: str) -> str:
@@ -464,6 +617,7 @@ def update_api_settings_in_config(
     config_path: Path | None = None,
     *,
     online_pronunciation: bool | None = None,
+    offline_enabled: bool | None = None,
     ui_language: str | None = None,
     dictionary_language: str | None = None,
 ) -> Path:
@@ -476,6 +630,8 @@ def update_api_settings_in_config(
     if online_pronunciation is not None:
         updates["online_pronunciation"] = "true" if online_pronunciation else "false"
     sections = {"api": updates}
+    if offline_enabled is not None:
+        sections["dictionary"] = {"offline_enabled": "true" if offline_enabled else "false"}
     if ui_language is not None or dictionary_language is not None:
         sections["ui"] = _ui_updates(ui_language, dictionary_language)
     return _update_sections(config_path, sections)
@@ -497,7 +653,7 @@ def update_ui_settings_in_config(
 
 def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str]]) -> Path:
     target = ensure_config_file(config_path)
-    raw = target.read_bytes()
+    raw = read_writable_config(target)
     text = raw.decode("utf-8-sig")
     newline = "\r\n" if "\r\n" in text else "\n"
     section_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
@@ -532,30 +688,43 @@ def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str
         out.extend(["", f"[{section_name}]"])
         out.extend(f"{k} = {v}" for k, v in settings.items())
     updated = newline.join(out) + newline
-    tomllib.loads(updated)  # Never replace a valid user file with invalid TOML.
-    tmp = target.with_suffix(".toml.tmp")
-    tmp.write_bytes(updated.encode("utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"))
-    tmp.replace(target)
+    expected = tomllib.loads(text)
+    for section, values in sections.items():
+        expected.setdefault(section, {}).update(
+            {key: tomllib.loads(f"value = {val}")["value"] for key, val in values.items()}
+        )
+    if tomllib.loads(updated) != expected:
+        raise ValueError("Unexpected configuration change")
+    atomic_write(target, encode_toml(updated, raw), expected=raw)
     logger.info("Updated configuration sections: %s", ", ".join(sections))
     return target
 
 
-def load_state(state_path: Path | None = None) -> UiState:
+def load_state(
+    state_path: Path | None = None, *, warnings: list[str] | None = None,
+    target_languages: tuple[str, ...] = DEFAULT_TARGET_LANGUAGES,
+) -> UiState:
     """Load persisted UI/tray state from state.json."""
     target = state_path or get_state_path()
     if not target.is_file():
         return UiState()
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return UiState()
+        raw = load_state_data(target)
         state = UiState()
+        binding = raw.get("legacy_key_slot")
+        if isinstance(binding, str) and re.fullmatch(
+            r"done|provider:(?:deepseek|openai|gemini|openrouter|custom:[0-9a-f]{12})", binding
+        ):
+            state.legacy_key_slot = binding
         if raw.get("last_tab") in {"translate", "write"}:
             state.last_tab = raw["last_tab"]
         if isinstance(raw.get("last_target_lang"), str) and raw["last_target_lang"].strip():
             state.last_target_lang = target_id(raw["last_target_lang"]).strip()
         if raw.get("last_write_tone") in {"idiomatic", "formal", "casual", "grammar"}:
             state.last_write_tone = raw["last_write_tone"]
+        write_lang = write_language_id(raw.get("last_write_lang"))
+        if write_lang in write_language_options(target_languages):
+            state.last_write_lang = write_lang
         if raw.get("active_mode") in {"idiomatic", "formal", "polish"}:
             state.active_mode = raw["active_mode"]
         if isinstance(raw.get("floating_enabled"), bool):
@@ -569,21 +738,34 @@ def load_state(state_path: Path | None = None) -> UiState:
         if isinstance(raw.get("popup_height"), int):
             state.popup_height = max(240, min(900, raw["popup_height"]))
         return state
-    except Exception as exc:
-        logger.warning("Failed to load state.json, using defaults: %s", exc)
-        return UiState()
+    except UnsupportedSchema as exc:
+        warning = tr(exc.args[0], file="state.json")
+    except (OSError, ValueError, TypeError):
+        warning = tr("migration_error", file="state.json")
+    logger.warning("%s", warning)
+    if warnings is not None:
+        warnings.append(warning)
+    return UiState()
 
 
-def save_state(state: UiState, state_path: Path | None = None) -> None:
+def save_state(state: UiState, state_path: Path | None = None) -> bool:
     """Atomically save UI/tray state to state.json."""
     target = state_path or get_state_path()
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps(asdict(state), ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        tmp.replace(target)
-    except Exception as exc:
-        logger.warning("Failed to save state.json: %s", exc)
+        raw = target.read_bytes() if target.exists() else None
+        data = json.loads(raw.decode("utf-8-sig")) if raw is not None else {}
+        if not isinstance(data, dict):
+            raise ValueError("Invalid state")
+        schema_version(data)
+        data.update(asdict(state))
+        data["schema_version"] = CURRENT_CONFIG_SCHEMA_VERSION
+        data["last_target_lang"] = target_id(state.last_target_lang)
+        data["last_write_lang"] = write_language_id(state.last_write_lang)
+        atomic_write(target, state_bytes(data), expected=raw, create_only=raw is None)
+        return True
+    except UnsupportedSchema as exc:
+        logger.warning("%s", tr(exc.args[0], file="state.json"))
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("Failed to save state.json: %s", type(exc).__name__)
+    return False

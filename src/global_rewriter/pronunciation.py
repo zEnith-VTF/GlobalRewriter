@@ -80,7 +80,7 @@ def _fetch_pronunciation_mp3(word: str, accent: str = "us", proxy: str = "") -> 
     if not cleaned:
         return None
     cache_dir = _get_audio_cache_dir()
-    key_hash = hashlib.sha1(f"{cleaned.lower()}:{accent}".encode("utf-8")).hexdigest()[:16]
+    key_hash = hashlib.sha1(f"{cleaned.lower()}:{accent}".encode()).hexdigest()[:16]
     target = cache_dir / f"{key_hash}.mp3"
     if target.is_file() and target.stat().st_size > 512:
         return target

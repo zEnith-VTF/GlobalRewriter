@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 import httpx
+import pytest
 
 from global_rewriter.config import ApiConfig
 from global_rewriter.llm_client import LLMClient, LLMError
@@ -54,12 +55,10 @@ def test_llm_client_never_logs_key_or_user_text(tmp_path: Path) -> None:
 
     client = LLMClient(ApiConfig(), transport=httpx.MockTransport(handler))
     try:
-        try:
+        with pytest.raises(LLMError) as exc:
             client.complete_once("sys", sensitive_user_text, secret_key, mode_tag="hotkey:idiomatic")
-            assert False, "Expected LLMError"
-        except LLMError as exc:
-            assert exc.code == "auth"
-            assert secret_key not in exc.user_message
+        assert exc.value.code == "auth"
+        assert secret_key not in exc.value.user_message
     finally:
         client.close()
 

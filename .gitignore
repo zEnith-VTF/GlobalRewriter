@@ -8,6 +8,10 @@ build/
 dist/
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
 
 # Local user runtime files & secrets
 .env

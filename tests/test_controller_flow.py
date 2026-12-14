@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -25,6 +26,11 @@ from global_rewriter.llm_client import LLMClient
 from global_rewriter.secrets_store import mask_api_key
 from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.win32_input import SelectionGestureEvent
+
+
+@pytest.fixture(autouse=True)
+def no_startup_registry(monkeypatch):
+    monkeypatch.setattr("global_rewriter.controller.is_autostart_enabled", lambda: False)
 
 
 @pytest.fixture(scope="module")
@@ -53,19 +59,27 @@ def test_compute_selection_anchor_uia_and_drag_directions() -> None:
     assert compute_selection_anchor((180, 190, 520, 214), ev) == (520, 214, 180, 190)
 
     # 2. Fallback single-line drag right -> left STILL anchors to right side & text bottom!
-    rtl = SelectionGestureEvent(phys_x=200, phys_y=204, gesture="drag", alt_held=False, down_phys_x=500, down_phys_y=200)
+    rtl = SelectionGestureEvent(
+        phys_x=200, phys_y=204, gesture="drag", alt_held=False, down_phys_x=500, down_phys_y=200
+    )
     assert compute_selection_anchor(None, rtl) == (500, 212, 200, 192)
 
     # 3. Fallback multi-line drag top -> bottom anchors to bottom end
-    ml_down = SelectionGestureEvent(phys_x=350, phys_y=320, gesture="drag", alt_held=False, down_phys_x=200, down_phys_y=200)
+    ml_down = SelectionGestureEvent(
+        phys_x=350, phys_y=320, gesture="drag", alt_held=False, down_phys_x=200, down_phys_y=200
+    )
     assert compute_selection_anchor(None, ml_down) == (350, 330, None, 310)
 
     # 4. Fallback multi-line drag bottom -> top anchors to lower line (down pos)
-    ml_up = SelectionGestureEvent(phys_x=200, phys_y=200, gesture="drag", alt_held=False, down_phys_x=380, down_phys_y=320)
+    ml_up = SelectionGestureEvent(
+        phys_x=200, phys_y=200, gesture="drag", alt_held=False, down_phys_x=380, down_phys_y=320
+    )
     assert compute_selection_anchor(None, ml_up) == (380, 330, None, 310)
 
     # 5. Fallback double-click offsets tightly right and below baseline
-    dbl = SelectionGestureEvent(phys_x=300, phys_y=250, gesture="double_click", alt_held=False, down_phys_x=300, down_phys_y=250)
+    dbl = SelectionGestureEvent(
+        phys_x=300, phys_y=250, gesture="double_click", alt_held=False, down_phys_x=300, down_phys_y=250
+    )
     assert compute_selection_anchor(None, dbl) == (304, 260, None, 240)
 
 
@@ -73,9 +87,9 @@ def test_selecting_second_paragraph_while_popup_open_closes_popup_and_shows_new_
     qapp, tmp_path: Path, monkeypatch
 ) -> None:
     sse = (
-        'data: {"choices":[{"delta":{"content":"First translation"}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b'data: {"choices":[{"delta":{"content":"First translation"}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
@@ -96,7 +110,7 @@ def test_selecting_second_paragraph_while_popup_open_closes_popup_and_shows_new_
         via_uia=True,
         selection_rect=(120, 300, 420, 322),
     )
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_point_on_non_text_surface", lambda x, y: False)
 
     ctrl = AppController(
@@ -162,7 +176,7 @@ def test_hotkey_offline_failure_does_not_touch_original_text(
     mock_uia = MagicMock()
     mock_uia.is_password_focused.return_value = False
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
 
@@ -206,7 +220,7 @@ def test_hotkey_success_saves_undo_and_undo_restores_original(
     mock_uia.has_active_uia_selection.return_value = False
     mock_uia.try_select_preceding_text.return_value = True
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
     monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 12345)
@@ -255,7 +269,7 @@ def test_hotkey_busy_lock_ignores_concurrent_presses(
     mock_uia = MagicMock()
     mock_uia.is_password_focused.return_value = False
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: 999999)
     monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 12345)
@@ -288,9 +302,9 @@ def test_popup_readonly_disables_replace_but_keeps_copy_enabled(
     qapp, tmp_path: Path, monkeypatch
 ) -> None:
     sse = (
-        'data: {"choices":[{"delta":{"content":"Translated text"}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b'data: {"choices":[{"delta":{"content":"Translated text"}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
@@ -298,7 +312,7 @@ def test_popup_readonly_disables_replace_but_keeps_copy_enabled(
     llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler))
     mock_cb = MagicMock()
     mock_uia = MagicMock()
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
 
     ctrl = AppController(
         config_path=tmp_path / "config.toml",
@@ -369,7 +383,7 @@ def test_webpage_double_click_auto_translate_rules_and_flow(
     sse = (
         'data: {"choices":[{"delta":{"content":"era   英 /ˈɪərə/\\nn. 时代；年代；纪元"}}]}\n\n'
         "data: [DONE]\n\n"
-    ).encode("utf-8")
+    ).encode()
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         import json
@@ -381,7 +395,7 @@ def test_webpage_double_click_auto_translate_rules_and_flow(
     llm = LLMClient(ApiConfig(), transport=httpx.MockTransport(stream_handler))
     mock_cb = MagicMock()
     mock_uia = MagicMock()
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
 
     ctrl = AppController(
         config_path=tmp_path / "config.toml",
@@ -444,13 +458,13 @@ def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeyp
     sse = (
         'data: {"choices":[{"delta":{"content":"serendipity  英 /ˌserənˈdɪpəti/\\nn. 机缘巧合"}}]}\n\n'
         "data: [DONE]\n\n"
-    ).encode("utf-8")
+    ).encode()
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         llm_calls["count"] += 1
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
 
     def make_ctx() -> SelectionContext:
         return SelectionContext(
@@ -524,8 +538,8 @@ def test_pronunciation_follows_settings_save_and_reload(qapp, tmp_path: Path, mo
     play = MagicMock()
     monkeypatch.setattr("global_rewriter.controller.play_word_pronunciation_async", play)
     monkeypatch.setattr("global_rewriter.controller.is_autostart_enabled", lambda: False)
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: (None, "none"))
-    monkeypatch.setattr("global_rewriter.ui.settings_dialog.get_api_key", lambda: (None, "none"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: (None, "none"))
+    monkeypatch.setattr("global_rewriter.ui.settings_dialog.get_api_key", lambda url: (None, "none"))
     monkeypatch.setattr("global_rewriter.controller.TrayManager.notify", MagicMock())
 
     initial_states = []
@@ -573,9 +587,9 @@ def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path,
     """Custom instruction reaches LLM; Diff view highlights HTML while Copy uses clean plain text."""
     captured_sys: list[str] = []
     sse = (
-        'data: {"choices":[{"delta":{"content":"This feature takes two days."}}]}\n\n'
-        "data: [DONE]\n\n"
-    ).encode("utf-8")
+        b'data: {"choices":[{"delta":{"content":"This feature takes two days."}}]}\n\n'
+        b"data: [DONE]\n\n"
+    )
 
     def stream_handler(request: httpx.Request) -> httpx.Response:
         import json
@@ -584,7 +598,7 @@ def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path,
         captured_sys.append(body["messages"][0]["content"])
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
 
-    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda: ("sk-test-12345678", "env"))
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: ("sk-test-12345678", "env"))
     mock_cb = MagicMock()
 
     ctrl = AppController(
@@ -628,5 +642,121 @@ def test_write_custom_instruction_and_diff_copy_clean_text(qapp, tmp_path: Path,
         ctrl._popup.copy_requested.connect(copied.append)
         ctrl._popup._on_copy_clicked()
         assert copied == ["This feature takes two days."]
+    finally:
+        ctrl.shutdown()
+
+
+def test_write_language_stream_cache_and_restore(qapp, tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    state = tmp_path / "state.json"
+    path.write_text('[translation]\ntarget_languages = ["auto", "ja", "Latin (classical)"]\n', encoding="utf8")
+    model = MagicMock()
+    calls = []
+
+    def stream(**kwargs):
+        calls.append(kwargs["system_prompt"])
+        result = f"revision {len(calls)}"
+        kwargs["on_chunk"](result)
+        return result
+
+    model.stream_completion.side_effect = stream
+
+    def launch():
+        return AppController(
+            config_path=path, state_path=state, llm_client=model, clipboard=MagicMock(),
+            uia_worker=MagicMock(), start_hooks=False,
+        )
+
+    ctrl = launch()
+    popup = ctrl._popup
+
+    def check_result(number, requests):
+        until = time.monotonic() + 3
+        while popup._is_streaming and time.monotonic() < until:
+            qapp.processEvents()
+            time.sleep(0.005)
+        assert not popup._is_streaming and popup._current_output == f"revision {number}"
+        assert len(calls) == requests
+
+    try:
+        ctrl._active_selection = SelectionContext("明天确认", 1, 1, "editor.exe", True, 80, 80)
+        popup.open_for_selection("明天确认", True, 80, 80)
+        popup._tab_write_btn.click()
+        check_result(1, 1)
+        assert "same language" in calls[0]
+        combo = popup._write_lang_combo
+        combo.setCurrentIndex(combo.findData("ja"))
+        check_result(2, 2)
+        assert "Japanese" in calls[1]
+        popup._tone_combo.setCurrentIndex(popup._tone_combo.findData("formal"))
+        check_result(3, 3)
+        assert "professional" in calls[2]
+        popup._custom_instruction_edit.setText("A: B")
+        popup._custom_instruction_edit.returnPressed.emit()
+        check_result(4, 4)
+        assert calls[3].endswith("A: B")
+        combo.setCurrentIndex(combo.findData("same"))
+        check_result(5, 5)
+        combo.setCurrentIndex(combo.findData("ja"))
+        check_result(4, 5)
+        popup._custom_instruction_edit.clear()
+        combo.setCurrentIndex(combo.findData("Latin (classical)"))
+        check_result(6, 6)
+        assert "Latin (classical)" in calls[-1]
+        combo.setCurrentIndex(combo.findData("ja"))
+        check_result(3, 6)
+        combo.setCurrentIndex(combo.findData("Latin (classical)"))
+        check_result(6, 6)
+        data = json.loads(state.read_bytes())
+        assert data["schema_version"] == 2 and data["last_write_lang"] == "Latin (classical)"
+        assert data["last_write_tone"] == "formal" and data["last_target_lang"] == "auto"
+        assert len(ctrl._popup_cache) == 6
+    finally:
+        ctrl.shutdown()
+
+    restored = launch()
+    try:
+        assert restored._popup.current_write_language == "Latin (classical)"
+        assert restored._popup.active_tab == "write" and restored._popup.current_write_tone == "formal"
+        path.write_text('[translation]\ntarget_languages = ["de", "English", "Deutsch"]\n', encoding="utf8")
+        monkeypatch.setattr(restored._hooks, "reload_hotkeys", lambda mapping: [])
+        restored._on_reload_config()
+        assert restored._popup.current_write_language == "same"
+        combo = restored._popup._write_lang_combo
+        assert [combo.itemData(i) for i in range(combo.count())] == ["same", "en", "zh-CN", "de"]
+        assert json.loads(state.read_bytes())["last_write_lang"] == "same"
+        assert len(calls) == 6
+    finally:
+        restored.shutdown()
+
+
+@pytest.mark.parametrize("mode", ["idiomatic", "formal", "polish"])
+@pytest.mark.parametrize("language", [None, "en", "same", "zh-CN", "ja"])
+def test_hotkey_output_language_is_independent(qapp, tmp_path, monkeypatch, mode, language):
+    config = tmp_path / "config.toml"
+    setting = f'output_language = "{language}"' if language else ""
+    config.write_text(
+        f'[hotkeys]\n{setting}\n[prompts]\nidiomatic="my idiomatic"\nformal="my formal"\npolish="my polish"\n',
+        encoding="utf8",
+    )
+    monkeypatch.setattr("global_rewriter.controller.is_ime_composing", lambda: False)
+    monkeypatch.setattr("global_rewriter.controller.get_window_pid", lambda hwnd: -1)
+    monkeypatch.setattr("global_rewriter.controller.get_root_hwnd", lambda hwnd: 42)
+    monkeypatch.setattr("global_rewriter.controller.get_cursor_physical_pos", lambda: (80, 90))
+    clipboard, uia, model = MagicMock(), MagicMock(), MagicMock()
+    clipboard.copy_selection.return_value = ("请看附件", None)
+    uia.is_password_focused.return_value = False
+    model.complete_once.return_value = "edited"
+    ctrl = AppController(config, tmp_path / "state.json", model, clipboard, uia, start_hooks=False)
+    try:
+        ctrl._run_hotkey_rewrite_sync(mode)
+        prompt = model.complete_once.call_args.kwargs["system_prompt"]
+        if language in (None, "en"):
+            assert prompt == f"my {mode}"
+        else:
+            assert {"same": "same language", "zh-CN": "Simplified Chinese", "ja": "Japanese"}[language] in prompt
+            assert {"idiomatic": "idiomatic", "formal": "professional", "polish": "Polish grammar"}[mode] in prompt
+            assert ctrl._tray._mode_actions[mode].text() == tr(f"tone_{mode}")
+        assert clipboard.paste_and_restore.call_args.args[0] == "edited"
     finally:
         ctrl.shutdown()

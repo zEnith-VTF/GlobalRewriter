@@ -1,6 +1,6 @@
 """Enable `python -m global_rewriter`."""
 
-from global_rewriter.main import main
+from global_rewriter.main import run
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run())

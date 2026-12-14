@@ -8,10 +8,14 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-release:
     runs-on: windows-latest
+    env:
+      PYTHONHASHSEED: "0"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,30 +26,64 @@ jobs:
           python-version: "3.11"
           cache: "pip"
           cache-dependency-path: |
-            requirements.txt
-            requirements-dev.txt
+            requirements.lock
+            requirements-dev.lock
 
       - name: Install dependencies
+        run: "python -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:"
+
+      - name: Record build tool versions
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          python --version
+          python -m pip --version
+          pyinstaller --version
 
       - name: Run test suite
-        run: pytest -v
+        run: pytest -v -W error
 
       - name: Build single-file executable
-        run: pyinstaller --clean --noconfirm GlobalRewriter.spec
+        shell: pwsh
+        run: |
+          $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
+          if ($LASTEXITCODE -or $env:SOURCE_DATE_EPOCH -notmatch '^\d+$') { throw 'Missing commit timestamp' }
+          pyinstaller --clean --noconfirm GlobalRewriter.spec
+
+      - name: Check archive size, exclude PIL and smoke-test the Qt event loop
+        run: python scripts/smoke_test.py
 
       - name: Generate SHA256 checksums
         shell: pwsh
         run: |
-          $exeHash = (Get-FileHash -Algorithm SHA256 dist\GlobalRewriter.exe).Hash.ToLower()
-          $cfgHash = (Get-FileHash -Algorithm SHA256 config.example.toml).Hash.ToLower()
+          $exeHash = (Get-FileHash -Algorithm SHA256 dist\GlobalRewriter.exe).Hash.ToLowerInvariant()
+          $cfgHash = (Get-FileHash -Algorithm SHA256 config.example.toml).Hash.ToLowerInvariant()
           @(
             "$exeHash  GlobalRewriter.exe"
             "$cfgHash  config.example.toml"
           ) | Set-Content -Encoding UTF8 dist\SHA256SUMS.txt
           Get-Content dist\SHA256SUMS.txt
+
+          @'
+          ## Verify `GlobalRewriter.exe`
+
+          **SHA-256** `{0}`
+
+          [Look up this SHA-256 on VirusTotal](https://www.virustotal.com/gui/file/{0}).
+          This workflow only links to existing reports. If the hash is unknown, you can submit the public EXE for scanning after release.
+
+          Verify the build provenance with GitHub CLI.
+
+          ```powershell
+          gh attestation verify GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
+          ```
+          '@ -f $exeHash | Set-Content -Encoding UTF8 dist\release-verification.md
+
+      - name: Attest build provenance
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/GlobalRewriter.exe
+            dist/SHA256SUMS.txt
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -60,6 +98,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: dist/release-verification.md
           generate_release_notes: true
           files: |
             dist/GlobalRewriter.exe

@@ -27,6 +27,31 @@ def target_label(code: str) -> str:
     return tr(code) if code in TARGET_IDS or code in ("zh", "detected") else code
 
 
+_WRITE_IDS = {code.casefold(): code for code in (*TARGET_IDS, "same")}
+_WRITE_IDS.update({name.casefold(): code for name, code in _ALIASES.items()})
+_WRITE_IDS.update({table["same"].casefold(): "same" for table in STRINGS.values()})
+
+
+def write_language_id(value: object, *, fallback: str = "same") -> str:
+    """Normalize built-in choices while retaining custom language names."""
+    if not isinstance(value, str):
+        return fallback
+    name = value.strip()
+    if not name.isprintable() or not any(ch.isalpha() for ch in name):
+        return fallback
+    code = _WRITE_IDS.get(name.casefold(), name)
+    return fallback if code == AUTO_TARGET_OPTION else code
+
+
+def write_language_options(languages: tuple[str, ...]) -> tuple[str, ...]:
+    choices = ("same", "en", "zh-CN", *(write_language_id(lang) for lang in languages))
+    return tuple(dict.fromkeys(choices))
+
+
+def write_language_label(code: str) -> str:
+    return tr("same") if code == "same" else target_label(code)
+
+
 _SINGLE_EN_WORD_RE = re.compile(r"^[A-Za-z][A-Za-z'’\-]{0,34}$")
 
 

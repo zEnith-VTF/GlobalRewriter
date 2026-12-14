@@ -1,3 +1,33 @@
+[project]
+name = "GlobalRewriter"
+description = "Windows 11 selection translator and hotkey rewriter"
+requires-python = ">=3.11"
+dynamic = ["version", "dependencies"]
+
+[tool.setuptools.dynamic]
+version = {attr = "global_rewriter.__version__"}
+dependencies = {file = ["requirements.txt"]}
+
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Configure Qt scaling and the source path before importing any widgets.
+"scripts/render_previews.py" = ["E402"]
+
+[tool.coverage.run]
+source = ["global_rewriter"]
+relative_files = true
+
+[tool.coverage.report]
+fail_under = 83
+precision = 2
+show_missing = true

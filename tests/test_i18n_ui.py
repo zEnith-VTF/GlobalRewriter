@@ -29,7 +29,7 @@ def isolate(app, monkeypatch):
     monkeypatch.setattr(controller, "is_autostart_enabled", lambda: False)
     monkeypatch.setattr(controller.TrayManager, "notify", MagicMock())
     for module in (controller, settings_dialog, tray):
-        monkeypatch.setattr(module, "get_api_key", lambda: (None, "none"))
+        monkeypatch.setattr(module, "get_api_key", lambda url: (None, "none"))
     i18n.set_language("zh-CN")
     yield
     i18n.set_language(previous)
@@ -292,6 +292,115 @@ def test_tray_hit_keeps_popup_but_regular_outside_click_closes(ctrl, monkeypatch
     assert not ctrl._popup.isVisible() and not ctrl._hooks.popup_visible
 
 
+def test_dictionary_inflections_share_one_model_request(ctrl, app):
+    ctrl._llm.stream_completion.return_value = "run\nv. 跑步"
+    for index, form in enumerate(("running", "ran", "runs")):
+        ctx = SelectionContext(form, 1, 1, "msedge.exe", False, 90, 130, gesture="double_click")
+        ctrl._on_probe_ready_main(ctrl._probe_seq, ctx)
+        wait_until(app, lambda: not ctrl._popup._is_streaming)
+        assert f"run ← {form}" in ctrl._popup._output_view.toPlainText()
+        if index == 0:
+            ctrl._popup._star_btn.click()
+        assert ctrl._popup._is_favorite
+    ctrl._llm.stream_completion.assert_called_once()
+    assert ctrl._llm.stream_completion.call_args.kwargs["user_text"] == "run"
+    assert ctrl._dict_store.get_cached("run") == "run\nv. 跑步"
+
+
+@pytest.mark.parametrize("language", ["en", "zh-CN"])
+def test_write_toolbar_fits_default_width_with_all_languages(app, language):
+    from global_rewriter.config import DEFAULT_TARGET_LANGUAGES
+    from global_rewriter.ui.popup import PopupWindow
+
+    i18n.set_language(language)
+    popup = PopupWindow(
+        (*DEFAULT_TARGET_LANGUAGES, "日本語", "Latin (classical)"), initial_tab="write",
+        initial_width=420, initial_height=300,
+    )
+    popup.show()
+    try:
+        combo = popup._write_lang_combo
+        assert combo.accessibleName() == combo.toolTip() == i18n.tr("output_language")
+        assert combo.isVisible() and not popup._target_lang_combo.isVisible()
+        assert [combo.itemData(i) for i in range(combo.count())] == [
+            "same", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es", "Latin (classical)",
+        ]
+        for i in range(combo.count()):
+            combo.setCurrentIndex(i)
+            for tone in range(popup._tone_combo.count()):
+                popup._tone_combo.setCurrentIndex(tone)
+                hint = "write_same" if not i else "rewrite" if i == 1 else "write_target"
+                popup.set_context_badges(write_hint=i18n.Message("custom" if tone == 1 else hint))
+                settle(app)
+                check_widths(popup)
+                assert popup._tone_combo.geometry().right() < combo.geometry().left()
+                assert combo.geometry().right() < popup._diff_btn.geometry().left()
+                assert popup.width() <= 430 and popup.minimumWidth() <= 430
+                assert popup.height() <= 320
+        popup.set_active_tab("translate")
+        assert not combo.isVisible() and not popup._write_hint_badge.isVisible()
+    finally:
+        popup.close()
+
+
+def test_write_language_switch_translates_labels_without_resending(ctrl, app):
+    popup = ctrl._popup
+    ctrl._llm.stream_completion.return_value = "Edited."
+    popup._tab_write_btn.click()
+    wait_until(app, lambda: not popup._is_streaming)
+    combo = popup._write_lang_combo
+    assert combo.currentText() == "同语言润色"
+    i18n.set_language("en")
+    settle(app)
+    assert combo.currentText() == "Match source" and popup._write_hint_badge.text() == i18n.tr("write_same")
+    assert popup.current_write_language == "same"
+    ctrl._llm.stream_completion.assert_called_once()
+    combo.setCurrentIndex(combo.findData("zh-CN"))
+    wait_until(app, lambda: not popup._is_streaming)
+    assert combo.currentText() == "Simplified Chinese" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    i18n.set_language("zh-CN")
+    settle(app)
+    assert combo.currentText() == "简体中文" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    assert popup._current_output == "Edited." and ctrl._llm.stream_completion.call_count == 2
+    assert popup.current_target_language == "auto" and popup.current_write_language == "zh-CN"
+    check_widths(popup)
+
+
+def test_reload_removing_selected_language_discards_pending_write(ctrl, app, monkeypatch):
+    popup = ctrl._popup
+    pending = threading.Event()
+    completed = threading.Event()
+
+    def delayed(**kwargs):
+        kwargs["on_chunk"]("partial")
+        pending.wait(timeout=3)
+        completed.set()
+        return "late"
+
+    ctrl._llm.stream_completion.side_effect = delayed
+    popup.set_active_tab("write")
+    combo = popup._write_lang_combo
+    combo.setCurrentIndex(combo.findData("Latin (classical)"))
+    wait_until(app, lambda: popup._current_output == "partial")
+    cancel, seq = ctrl._stream_cancel_event, ctrl._popup_req_id
+    monkeypatch.setattr(ctrl._hooks, "reload_hotkeys", lambda mapping: [])
+    try:
+        ctrl._config_path.write_text(
+            '[hotkeys]\noutput_language="ja"\n[translation]\ntarget_languages=["auto","ja"]\n', encoding="utf8"
+        )
+        ctrl._on_reload_config()
+        assert cancel.is_set() and ctrl._popup_req_id > seq
+        assert combo.currentData() == "same" and not popup._is_streaming
+        assert i18n.tr("ja") in ctrl._tray._mode_menu.title()
+        assert not popup._current_output and not popup._copy_btn.isEnabled()
+    finally:
+        pending.set()
+    wait_until(app, completed.is_set)
+    settle(app)
+    assert not popup._current_output and not ctrl._popup_cache
+    ctrl._llm.stream_completion.assert_called_once()
+
+
 def test_modal_save_then_pinned_dictionary_cache_on_tray_switch(ctrl, app, monkeypatch):
     class HiddenSettings(SettingsDialog):
         def exec_(self):
@@ -402,3 +511,171 @@ def test_local_startup_and_explicit_key_stay_local(tmp_path, app, monkeypatch):
         assert ctrl._request_credentials() == ("http://localhost:9000/v1", None)
     finally:
         ctrl.shutdown()
+
+
+@pytest.mark.parametrize("language", ["en", "zh-CN"])
+@pytest.mark.parametrize("can_move", [True, False])
+def test_plaintext_dialog_default_and_button_widths(app, monkeypatch, language, can_move):
+    i18n.set_language(language)
+
+    def inspect(box):
+        box.setAttribute(Qt.WA_DontShowOnScreen)
+        box.show()
+        settle(app)
+        assert box.defaultButton().text() == i18n.tr("plaintext_keep")
+        assert len(box.buttons()) == (3 if can_move else 2)
+        assert ("example.test" in box.informativeText()) == can_move
+        assert "private" not in box.informativeText()
+        check_widths(box)
+        box.close()
+
+    monkeypatch.setattr(tray.QMessageBox, "exec_", inspect)
+    assert tray.ask_plaintext_action(can_move, "https://example.test/private") == "keep"
+
+
+@pytest.mark.parametrize("language", ["en", "zh-CN"])
+@pytest.mark.parametrize("gesture", ["double_click", "drag"])
+def test_offline_card_needs_no_cloud_key_then_explicit_deep_dive(
+    ctrl, app, ecdict_packs, language, gesture, monkeypatch
+):
+    i18n.set_language(language)
+    ctrl._offline_dict.import_file(ecdict_packs / "ecdict-standard.sqlite.gz")
+    ctrl._request_credentials = MagicMock(return_value=("https://api.example.test/v1", None))
+    ctrl._active_selection = SelectionContext("running", 1, 1, "msedge.exe", False, 30, 60, gesture=gesture)
+    popup = ctrl._popup
+    ctrl._start_popup_generation("translate", "auto", "formal", False)
+    settle(app)
+    assert "run ← running" in popup._output_view.toPlainText()
+    assert ("move quickly" if language == "en" else "跑步") in popup._current_output
+    assert popup._status_label.text() == i18n.tr("dict_hit")
+    assert popup._deep_dive_btn.isVisible()
+    assert popup._deep_dive_btn.text() == i18n.tr("dict_ai")
+    ctrl._request_credentials.assert_not_called()
+    ctrl._llm.stream_completion.assert_not_called()
+    check_widths(popup)
+    popup._deep_dive_btn.click()
+    settle(app)
+    assert popup._error_key_btn.isVisible()
+    assert popup._error_label.text() == i18n.tr("missing_key")
+    ctrl._llm.stream_completion.assert_not_called()
+    check_widths(popup)
+    ctrl._request_credentials.return_value = ("http://127.0.0.1:11434/v1", None)
+    ctrl._llm.stream_completion.return_value = "run\nv. to move\ne.g. Run a mile."
+    popup._deep_dive_btn.click()
+    wait_until(app, lambda: not popup._is_streaming)
+    ctrl._llm.stream_completion.assert_called_once()
+    args = ctrl._llm.stream_completion.call_args.kwargs
+    assert args["user_text"] == "run" and "collocations" in args["system_prompt"]
+    assert args["api_key"] is None and args["expected_base_url"].startswith("http://127.")
+    assert not popup._deep_dive_btn.isVisible() and "mile" in popup._current_output
+    assert ctrl._dict_store.get_cached("run", language) is None
+    popup._star_btn.click()
+    saved, = ctrl._dict_store.list_favorites()
+    assert (saved.lemma, saved.source, saved.lang) == ("run", "ai", language)
+    assert saved.example == "Run a mile." and saved.surface_forms == ["running"]
+
+
+def test_offline_favorite_to_tray_anki_export(ctrl, app, ecdict_packs, tmp_path, monkeypatch):
+    from PyQt5.QtWidgets import QFileDialog
+
+    from global_rewriter.dict_store import DictionaryStore
+
+    ctrl._offline_dict.import_file(ecdict_packs / "ecdict-full.sqlite.gz")
+    for form in ("running", "ran", "run"):
+        ctx = SelectionContext(form, 1, 1, "msedge.exe", False, 90, 130, gesture="double_click")
+        ctrl._on_probe_ready_main(ctrl._probe_seq, ctx)
+        settle(app)
+        if form == "running":
+            ctrl._popup._star_btn.click()
+        assert ctrl._popup._is_favorite
+        assert ctrl._dict_store.is_favorite(form)
+    ctrl._llm.stream_completion.assert_not_called()
+    saved, = DictionaryStore(tmp_path).list_favorites()
+    assert (saved.lemma, saved.source, saved.lang) == ("run", "ecdict", "zh-CN")
+    assert saved.phonetic == "/rʌn/" and saved.pos == "v. n."
+    assert saved.definition == "v. 跑步\nn. 赛跑"
+    assert saved.surface_forms == ["running", "ran"]
+    assert {"cet4", "ielts", "collins-5", "oxford"} <= set(saved.tags)
+    assert "cet4" in saved.raw_text
+    assert "(1)" in ctrl._tray._export_vocab_action.text()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "notes"), "Anki (*.tsv)"))
+    ctrl._tray._export_vocab_action.trigger()
+    rows = (tmp_path / "notes.tsv").read_text(encoding="utf8").splitlines()
+    assert len(rows) == 5 and rows[3] == "#tags column:6"
+    assert rows[4].split("\t") == ["run", "/rʌn/", "v. n.", "v. 跑步<br>n. 赛跑", "", " ".join(saved.tags)]
+    assert ctrl._tray.notify.call_args.args[1] == i18n.tr("exported", count=1, name="notes.tsv")
+
+
+def test_offline_disabled_or_miss_uses_normal_cache(ctrl, ecdict_packs):
+    from dataclasses import replace
+
+    ctrl._offline_dict.import_file(ecdict_packs / "ecdict-standard.sqlite.gz")
+    ctrl._dict_store.put_cached("banana", "banana\nn. 香蕉")
+    ctrl._active_selection = SelectionContext("banana", 1, 1, "msedge.exe", False, 30, 60, gesture="double_click")
+    ctrl._start_popup_generation("translate", "auto", "formal", False)
+    assert "香蕉" in ctrl._popup._current_output
+    ctrl._config = replace(ctrl._config, dictionary=replace(ctrl._config.dictionary, offline_enabled=False))
+    ctrl._popup_cache.clear()
+    ctrl._dict_store.put_cached("apple", "cached result")
+    ctrl._active_selection = replace(ctrl._active_selection, text="apple")
+    ctrl._start_popup_generation("translate", "auto", "formal", False)
+    assert ctrl._popup._current_output == "cached result" and not ctrl._popup._deep_dive_btn.isVisible()
+    ctrl._llm.stream_completion.assert_not_called()
+
+
+def test_pack_management_import_and_remove_is_localized_and_fits(app, ctrl, ecdict_packs, monkeypatch):
+    from PyQt5.QtWidgets import QFileDialog, QMessageBox
+
+    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict)
+    dialog.setAttribute(Qt.WA_DontShowOnScreen)
+    dialog.show()
+    panel = dialog._dictionary_panel
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(ecdict_packs / "ecdict-full.sqlite.gz"), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.Yes)
+    try:
+        panel.import_file.click()
+        wait_until(app, lambda: not panel.busy)
+        assert panel.store.info().tier == "full"
+        for lang in ("en", "zh-CN"):
+            i18n.set_language(lang)
+            settle(app)
+            assert dialog.height() <= 640 and dialog.width() <= 900
+            assert dialog._scroll.horizontalScrollBar().maximum() == 0
+            assert panel.enabled.text() == i18n.tr("dict_offline")
+            assert i18n.tr("dict_full") in panel.status.text()
+            assert panel.download.text() == i18n.tr("dict_download")
+            check_widths(dialog)
+        panel.remove.click()
+        assert panel.store.info() is None and panel.status.text() == i18n.tr("dict_missing")
+        panel.enabled.setChecked(False)
+        dialog._save_btn.click()
+        assert not dialog.result_offline_enabled
+    finally:
+        dialog.close()
+
+
+def test_pack_download_can_cancel_without_installing(app, ctrl, monkeypatch):
+    from global_rewriter.ecdict_store import PackCancelled
+
+    operations = []
+
+    def download(tier, *, manifest_url, proxy, progress, cancel):
+        operations.append((tier, manifest_url, proxy))
+        progress(50, 100)
+        assert cancel.wait(4)
+        raise PackCancelled()
+
+    monkeypatch.setattr(ctrl._offline_dict, "download", download)
+    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict)
+    panel = dialog._dictionary_panel
+    panel.tier.setCurrentIndex(1)
+    panel.download.click()
+    wait_until(app, lambda: "50%" in panel.status.text())
+    assert not dialog._save_btn.isEnabled() and not panel.import_file.isEnabled()
+    panel.download.click()
+    wait_until(app, lambda: not panel.busy)
+    assert operations == [("full", "", "")]
+    assert dialog._save_btn.isEnabled()
+    assert not panel.store.path.exists()
+    assert panel.status.text() == i18n.tr("cancelled")
+    dialog.close()

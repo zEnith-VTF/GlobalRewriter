@@ -2,3 +2,6 @@
 pyinstaller>=6.10.0
 pytest>=8.0.0
 psutil>=6.0.0
+ruff>=0.12.0
+pytest-cov>=6.2.0
+PyYAML>=6.0.2
