@@ -13,9 +13,11 @@ from PyQt5.QtWidgets import QFileDialog
 
 from global_rewriter import APP_NAME
 from global_rewriter.config import save_state
-from global_rewriter.i18n import Message, tr
+from global_rewriter.ecdict_store import OfflineDictEntry
+from global_rewriter.i18n import Message, dictionary_language, tr
+from global_rewriter.language import AUTO_TARGET_OPTION, is_single_english_word, target_id
 from global_rewriter.lemmatizer import LemmaResult, lemmatize_english_word
-from global_rewriter.llm_client import LLMError
+from global_rewriter.llm_client import LLMError, is_loopback_url
 from global_rewriter.prompts import build_translate_prompt, build_write_prompt
 from global_rewriter.selection_flow import SelectionContext
 
@@ -36,6 +38,8 @@ class PopupFlow:
         app._popup_cache: dict[tuple[str, str], str] = {}
         app._last_popup_had_key_error = False
         app._word_result: LemmaResult | None = None
+        app._offline_entry: OfflineDictEntry | None = None
+        app._word_language = ""
 
         app._popup = window(
             target_languages=app._config.translation.target_languages,
@@ -51,6 +55,7 @@ class PopupFlow:
         app._popup.configure_key_requested.connect(app._on_set_api_key)
         app._popup.open_settings_requested.connect(app._on_open_settings)
         app._popup.pronounce_requested.connect(app._on_pronounce_word)
+        app._popup.deep_dive_requested.connect(app._on_deep_dive)
         app._popup.favorite_toggle_requested.connect(app._on_toggle_favorite)
         app._popup.closed_signal.connect(app._on_popup_closed)
         app._popup.size_changed.connect(app._on_popup_size_changed)
@@ -157,7 +162,26 @@ class PopupFlow:
 
         is_dict_card = False
         app._word_result = None
+        app._offline_entry = None
+        app._popup.set_offline_card(False)
         if tab == "translate":
+            definitions = dictionary_language(app._config.ui.dictionary_language)
+            if (
+                app._config.dictionary.offline_enabled and is_single_english_word(ctx.text)
+                and target_id(target_lang) in (AUTO_TARGET_OPTION, definitions)
+            ):
+                app._offline_entry = app._offline_dict.lookup(ctx.text)
+            if entry := app._offline_entry:
+                app._cancel_popup_stream()
+                app._last_popup_had_key_error = False
+                app._word_result = LemmaResult(entry.surface, entry.word, entry.word != entry.surface.lower())
+                app._word_language = definitions
+                app._popup.set_context_badges(translate_direction=("dictionary", definitions))
+                app._popup.set_word_hint(entry.word, entry.surface)
+                app._popup.set_favorite_state(app._dict_store.is_favorite(entry.word))
+                app._popup.set_offline_card(True)
+                app._popup.show_cached_result(entry.card_text(definitions), True, Message("dict_hit"))
+                return
             system_prompt, src_label, resolved_target = build_translate_prompt(
                 ctx.text,
                 target_lang,
@@ -168,6 +192,7 @@ class PopupFlow:
             is_dict_card = src_label == "dictionary"
             app._popup.set_context_badges(translate_direction=(src_label, resolved_target))
             if is_dict_card:
+                app._word_language = resolved_target
                 word = lemmatize_english_word(ctx.text)
                 app._word_result = word
                 app._popup.set_word_hint(word.lemma, word.surface)
@@ -206,18 +231,44 @@ class PopupFlow:
                 )
                 return
 
+        self._stream(
+            app, system_prompt, word.lemma if is_dict_card else ctx.text, mode_tag, cache_key, is_dict_card
+        )
+
+    def deep_dive(self, app: AppController) -> None:
+        entry = app._offline_entry
+        if not entry or not app._popup.isVisible() or app._popup.active_tab != "translate":
+            return
+        credentials = app._request_credentials()
+        if not credentials[1] and not is_loopback_url(credentials[0]):
+            app._popup.show_error(Message("missing_key"), show_key_button=True)
+            return
+        language = app._word_language
+        prompts = app._config.prompts
+        prompt = prompts.word_lookup_en if language == "en" else prompts.word_lookup
+        prompt += (
+            "\nFor this in-depth entry, expand the usual brief format with natural example sentences in context, "
+            "common collocations and distinctions from similar words. Keep the requested definition language."
+        )
+        app._cancel_popup_stream()
+        app._offline_entry = None
+        app._popup.set_offline_card(False)
+        self._stream(app, prompt, entry.word, "popup:dictionary", ("deep_dive", language), True, credentials)
+
+    def _stream(
+        self, app: AppController, system_prompt: str, source_text: str, mode_tag: str,
+        cache_key: tuple[str, str], is_dict_card: bool, credentials: tuple[str, str | None] | None = None,
+    ) -> None:
         req_id = app._popup_req_id
         cancel_event = threading.Event()
         app._stream_cancel_event = cancel_event
         app._last_popup_had_key_error = False
         app._popup.begin_streaming(is_word_lookup=is_dict_card)
 
-        source_text = word.lemma if is_dict_card else ctx.text
-
         def _stream_worker() -> None:
             t0 = time.perf_counter()
             try:
-                base_url, api_key = app._request_credentials()
+                base_url, api_key = credentials or app._request_credentials()
                 full_text = app._llm.stream_completion(
                     system_prompt=system_prompt,
                     user_text=source_text,

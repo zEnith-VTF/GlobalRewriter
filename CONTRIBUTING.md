@@ -63,6 +63,16 @@ $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
 
 The smoke check inspects `dist\GlobalRewriter.exe` for size and bundled PIL modules. It runs `--smoke-test` in a temporary profile without credentials, startup checks or input hooks, then checks the Qt readiness and shutdown log entries. Please keep dependencies lean so background RAM stays comfortably below the 80 MB budget.
 
+## Building optional ECDICT packs
+
+Use a local copy of [ECDICT's MIT-licensed CSV](https://github.com/skywind3000/ECDICT). Keep the CSV and all generated assets under `build/`. The converter runs offline and preserves the upstream license notice in SQLite metadata.
+
+```powershell
+python scripts/build_ecdict_pack.py build/ecdict.csv --out-dir build/ecdict --pack-version 1
+```
+
+Standard selects Oxford, Collins, exam and high-frequency entries (BNC or modern rank up to 60,000), capped at 90,000 headwords. Full keeps all distinct lowercase headwords. The counts depend on the source revision. Both index forms from the full CSV. For a separate dictionary release, attach `ecdict-standard.sqlite.gz`, `ecdict-full.sqlite.gz`, `ecdict-packs.json` and `SHA256SUMS` to the `ecdict-v1` release. For a different host, pass its HTTPS asset directory as `--base-url` and point `[dictionary].pack_manifest_url` at the resulting JSON.
+
 ## Code & Privacy Guidelines
 
 1. **No plaintext secrets**: API keys must only come from `REWRITER_API_KEY` or Windows Credential Manager (`keyring`) — never written to `config.toml` or logs.

@@ -437,3 +437,116 @@ def test_plaintext_dialog_default_and_button_widths(app, monkeypatch, language, 
 
     monkeypatch.setattr(tray.QMessageBox, "exec_", inspect)
     assert tray.ask_plaintext_action(can_move, "https://example.test/private") == "keep"
+
+
+@pytest.mark.parametrize("language", ["en", "zh-CN"])
+@pytest.mark.parametrize("gesture", ["double_click", "drag"])
+def test_offline_card_needs_no_cloud_key_then_explicit_deep_dive(
+    ctrl, app, ecdict_packs, language, gesture, monkeypatch
+):
+    i18n.set_language(language)
+    ctrl._offline_dict.import_file(ecdict_packs / "ecdict-standard.sqlite.gz")
+    ctrl._request_credentials = MagicMock(return_value=("https://api.example.test/v1", None))
+    ctrl._active_selection = SelectionContext("running", 1, 1, "msedge.exe", False, 30, 60, gesture=gesture)
+    popup = ctrl._popup
+    ctrl._start_popup_generation("translate", "auto", "formal", False)
+    settle(app)
+    assert "run ← running" in popup._output_view.toPlainText()
+    assert ("move quickly" if language == "en" else "跑步") in popup._current_output
+    assert popup._status_label.text() == i18n.tr("dict_hit")
+    assert popup._deep_dive_btn.isVisible()
+    assert popup._deep_dive_btn.text() == i18n.tr("dict_ai")
+    ctrl._request_credentials.assert_not_called()
+    ctrl._llm.stream_completion.assert_not_called()
+    check_widths(popup)
+    popup._deep_dive_btn.click()
+    settle(app)
+    assert popup._error_key_btn.isVisible()
+    assert popup._error_label.text() == i18n.tr("missing_key")
+    ctrl._llm.stream_completion.assert_not_called()
+    check_widths(popup)
+    ctrl._request_credentials.return_value = ("http://127.0.0.1:11434/v1", None)
+    ctrl._llm.stream_completion.return_value = "run\nv. to move\ne.g. Run a mile."
+    popup._deep_dive_btn.click()
+    wait_until(app, lambda: not popup._is_streaming)
+    ctrl._llm.stream_completion.assert_called_once()
+    args = ctrl._llm.stream_completion.call_args.kwargs
+    assert args["user_text"] == "run" and "collocations" in args["system_prompt"]
+    assert args["api_key"] is None and args["expected_base_url"].startswith("http://127.")
+    assert not popup._deep_dive_btn.isVisible() and "mile" in popup._current_output
+    assert ctrl._dict_store.get_cached("run", language) is None
+
+
+def test_offline_disabled_or_miss_uses_normal_cache(ctrl, ecdict_packs):
+    from dataclasses import replace
+
+    ctrl._offline_dict.import_file(ecdict_packs / "ecdict-standard.sqlite.gz")
+    ctrl._dict_store.put_cached("banana", "banana\nn. 香蕉")
+    ctrl._active_selection = SelectionContext("banana", 1, 1, "msedge.exe", False, 30, 60, gesture="double_click")
+    ctrl._start_popup_generation("translate", "auto", "formal", False)
+    assert "香蕉" in ctrl._popup._current_output
+    ctrl._config = replace(ctrl._config, dictionary=replace(ctrl._config.dictionary, offline_enabled=False))
+    ctrl._popup_cache.clear()
+    ctrl._dict_store.put_cached("apple", "cached result")
+    ctrl._active_selection = replace(ctrl._active_selection, text="apple")
+    ctrl._start_popup_generation("translate", "auto", "formal", False)
+    assert ctrl._popup._current_output == "cached result" and not ctrl._popup._deep_dive_btn.isVisible()
+    ctrl._llm.stream_completion.assert_not_called()
+
+
+def test_pack_management_import_and_remove_is_localized_and_fits(app, ctrl, ecdict_packs, monkeypatch):
+    from PyQt5.QtWidgets import QFileDialog, QMessageBox
+
+    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict)
+    dialog.setAttribute(Qt.WA_DontShowOnScreen)
+    dialog.show()
+    panel = dialog._dictionary_panel
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(ecdict_packs / "ecdict-full.sqlite.gz"), ""))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.Yes)
+    try:
+        panel.import_file.click()
+        wait_until(app, lambda: not panel.busy)
+        assert panel.store.info().tier == "full"
+        for lang in ("en", "zh-CN"):
+            i18n.set_language(lang)
+            settle(app)
+            assert dialog.height() <= 640 and dialog.width() <= 900
+            assert dialog._scroll.horizontalScrollBar().maximum() == 0
+            assert panel.enabled.text() == i18n.tr("dict_offline")
+            assert i18n.tr("dict_full") in panel.status.text()
+            assert panel.download.text() == i18n.tr("dict_download")
+            check_widths(dialog)
+        panel.remove.click()
+        assert panel.store.info() is None and panel.status.text() == i18n.tr("dict_missing")
+        panel.enabled.setChecked(False)
+        dialog._save_btn.click()
+        assert not dialog.result_offline_enabled
+    finally:
+        dialog.close()
+
+
+def test_pack_download_can_cancel_without_installing(app, ctrl, monkeypatch):
+    from global_rewriter.ecdict_store import PackCancelled
+
+    operations = []
+
+    def download(tier, *, manifest_url, proxy, progress, cancel):
+        operations.append((tier, manifest_url, proxy))
+        progress(50, 100)
+        assert cancel.wait(4)
+        raise PackCancelled()
+
+    monkeypatch.setattr(ctrl._offline_dict, "download", download)
+    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict)
+    panel = dialog._dictionary_panel
+    panel.tier.setCurrentIndex(1)
+    panel.download.click()
+    wait_until(app, lambda: "50%" in panel.status.text())
+    assert not dialog._save_btn.isEnabled() and not panel.import_file.isEnabled()
+    panel.download.click()
+    wait_until(app, lambda: not panel.busy)
+    assert operations == [("full", "", "")]
+    assert dialog._save_btn.isEnabled()
+    assert not panel.store.path.exists()
+    assert panel.status.text() == i18n.tr("cancelled")
+    dialog.close()

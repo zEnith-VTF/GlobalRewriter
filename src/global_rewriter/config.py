@@ -193,6 +193,12 @@ class UiConfig:
 
 
 @dataclass(frozen=True)
+class DictionaryConfig:
+    offline_enabled: bool = True
+    pack_manifest_url: str = ""
+
+
+@dataclass(frozen=True)
 class PromptsConfig:
     idiomatic: str = DEFAULT_IDIOMATIC_PROMPT
     formal: str = DEFAULT_FORMAL_PROMPT
@@ -214,6 +220,7 @@ class AppConfig:
     translation: TranslationConfig = field(default_factory=TranslationConfig)
     prompts: PromptsConfig = field(default_factory=PromptsConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    dictionary: DictionaryConfig = field(default_factory=DictionaryConfig)
     schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
     has_plaintext_api_key: bool = False
     plaintext_nonempty: bool = False
@@ -275,6 +282,9 @@ def _render_fallback_toml() -> str:
         "[ui]\n"
         'ui_language = "auto"\n'
         'dictionary_language = "auto"\n\n'
+        "[dictionary]\n"
+        "offline_enabled = true\n"
+        'pack_manifest_url = ""\n\n'
         "[api]\n"
         'base_url = "https://api.openai.com/v1"\n'
         'model = "gpt-4o-mini"\n'
@@ -476,6 +486,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
         word_lookup_en=_as_str(pr_raw.get("word_lookup_en"), DEFAULT_WORD_LOOKUP_EN_PROMPT),
     )
 
+    dictionary = data.get("dictionary") if isinstance(data.get("dictionary"), dict) else {}
     return (
         AppConfig(
             api=api_cfg,
@@ -484,6 +495,10 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
             translation=tr_cfg,
             prompts=pr_cfg,
             ui=ui_cfg,
+            dictionary=DictionaryConfig(
+                offline_enabled=_as_bool(dictionary.get("offline_enabled"), True),
+                pack_manifest_url=_as_optional_str(dictionary.get("pack_manifest_url"), ""),
+            ),
             schema_version=version,
             has_plaintext_api_key="api_key" in api_raw,
             plaintext_nonempty=bool(plaintext),
@@ -579,6 +594,7 @@ def update_api_settings_in_config(
     config_path: Path | None = None,
     *,
     online_pronunciation: bool | None = None,
+    offline_enabled: bool | None = None,
     ui_language: str | None = None,
     dictionary_language: str | None = None,
 ) -> Path:
@@ -591,6 +607,8 @@ def update_api_settings_in_config(
     if online_pronunciation is not None:
         updates["online_pronunciation"] = "true" if online_pronunciation else "false"
     sections = {"api": updates}
+    if offline_enabled is not None:
+        sections["dictionary"] = {"offline_enabled": "true" if offline_enabled else "false"}
     if ui_language is not None or dictionary_language is not None:
         sections["ui"] = _ui_updates(ui_language, dictionary_language)
     return _update_sections(config_path, sections)

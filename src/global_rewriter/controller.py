@@ -19,6 +19,7 @@ from global_rewriter.config import (
 )
 from global_rewriter.diagnostics import build_redacted_diagnostics
 from global_rewriter.dict_store import DictionaryStore
+from global_rewriter.ecdict_store import ECDictStore
 from global_rewriter.i18n import Message, render, set_language, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
 from global_rewriter.migrations import CURRENT_CONFIG_SCHEMA_VERSION, atomic_write
@@ -93,6 +94,7 @@ class AppController(QObject):
         self._clipboard = clipboard or ClipboardManager()
         self._uia = uia_worker or UIAutomationWorker()
         self._dict_store = DictionaryStore(self._config_path.parent)
+        self._offline_dict = ECDictStore()
 
         self._own_pid = os.getpid()
         self._diagnostic_mode = measure_footprint
@@ -346,6 +348,9 @@ class AppController(QObject):
     def _on_pronounce_word(self, accent: str) -> None:
         self._popup_flow.pronounce_word(self, accent)
 
+    def _on_deep_dive(self) -> None:
+        self._popup_flow.deep_dive(self)
+
     def _on_toggle_favorite(self, definition_text: str) -> None:
         self._popup_flow.toggle_favorite(self, definition_text)
 
@@ -457,6 +462,8 @@ class AppController(QObject):
         dlg = SettingsDialog(
             self._config.api,
             ui_config=self._config.ui,
+            dictionary_config=self._config.dictionary,
+            offline_store=self._offline_dict,
             local_api_key=local[1] if local and local[0] == self._config.api.base_url else None,
         )
         dlg.open_config_file_requested.connect(self._on_open_config)
@@ -468,6 +475,7 @@ class AppController(QObject):
                     proxy=dlg.result_proxy,
                     config_path=self._config_path,
                     online_pronunciation=dlg.result_online_pronunciation,
+                    offline_enabled=dlg.result_offline_enabled,
                     ui_language=dlg.result_ui_language,
                     dictionary_language=dlg.result_dictionary_language,
                 )

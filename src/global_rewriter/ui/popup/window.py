@@ -38,6 +38,7 @@ class PopupWindow(QWidget):
     configure_key_requested = pyqtSignal()
     open_settings_requested = pyqtSignal()
     pronounce_requested = pyqtSignal(str)  # 'us' | 'uk'
+    deep_dive_requested = pyqtSignal()
     favorite_toggle_requested = pyqtSignal(str)  # current output text
     closed_signal = pyqtSignal()
     size_changed = pyqtSignal(int, int)
@@ -57,6 +58,7 @@ class PopupWindow(QWidget):
         self._is_streaming = False
         self._is_word_lookup = False
         self._word_hint = ""
+        self._offline_card = False
         self._diff_enabled = False
         self._is_favorite = False
         self._source_text = ""
@@ -190,11 +192,23 @@ class PopupWindow(QWidget):
     def set_word_hint(self, lemma: str, surface: str) -> None:
         self._word_hint = f"{lemma} ← {surface}" if lemma != surface.lower() else ""
 
+    def set_offline_card(self, offline: bool) -> None:
+        self._offline_card = offline
+        self._error_key_btn.setText(tr("settings" if offline else "set_key"))
+        self._update_dict_controls_visibility()
+
+    def _on_error_key_clicked(self) -> None:
+        if self._offline_card:
+            self.open_settings_requested.emit()
+        else:
+            self.configure_key_requested.emit()
+
     def _update_dict_controls_visibility(self) -> None:
         show_dict = self._active_tab == "translate" and self._is_word_lookup
         self._us_audio_btn.setVisible(show_dict)
         self._uk_audio_btn.setVisible(show_dict)
         self._star_btn.setVisible(show_dict)
+        self._deep_dive_btn.setVisible(show_dict and self._offline_card)
 
     def _refresh_tab_visuals(self) -> None:
         is_tr = self._active_tab == "translate"
@@ -332,6 +346,8 @@ class PopupWindow(QWidget):
         self._is_editable = is_editable
         self._is_streaming = False
         self._is_word_lookup = False
+        self._offline_card = False
+        self._word_hint = ""
         self._source_text = source_text
         self._current_output = ""
         self._custom_instruction_edit.clear()
@@ -400,7 +416,9 @@ class PopupWindow(QWidget):
         self._uk_audio_btn.setToolTip(tr("uk_tip"))
         self._diff_btn.setToolTip(tr("diff_tip"))
         self._custom_instruction_edit.setPlaceholderText(tr("instruction"))
-        self._error_key_btn.setText(tr("set_key"))
+        self._error_key_btn.setText(tr("settings" if self._offline_card else "set_key"))
+        self._deep_dive_btn.setText(tr("dict_ai"))
+        self._deep_dive_btn.setToolTip(tr("dict_ai_tip"))
         self._error_label.setText(render(self._error_text))
         self._status_label.setText(render(self._status_text))
         with QSignalBlocker(self._target_lang_combo), QSignalBlocker(self._tone_combo):

@@ -8,21 +8,26 @@ from dataclasses import dataclass
 from PyQt5.QtCore import QSignalBlocker, QPointF, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 
 from global_rewriter import APP_NAME
-from global_rewriter.config import ApiConfig, UiConfig
+from global_rewriter.config import ApiConfig, DictionaryConfig, UiConfig
+from global_rewriter.ecdict_store import ECDictStore
 from global_rewriter.i18n import LANGUAGES, STRINGS, Message, language_events, render, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
 from global_rewriter.secrets_store import (
@@ -33,6 +38,7 @@ from global_rewriter.secrets_store import (
     provider_slot_for_url,
     set_api_key,
 )
+from global_rewriter.ui.dictionary_panel import DictionaryPanel
 from global_rewriter.win32_dpi import apply_win11_dark_rounded
 
 
@@ -79,7 +85,7 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
 )
 
 SETTINGS_DARK_QSS = """
-QDialog {
+QDialog, QWidget#SettingsBody, QScrollArea {
     background-color: #212224;
     color: #ECEEF0;
     font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
@@ -198,6 +204,7 @@ class SettingsDialog(QDialog):
     def __init__(
         self, api_config: ApiConfig, parent=None, *, ui_config: UiConfig | None = None,
         local_api_key: str | None = None,
+        dictionary_config: DictionaryConfig | None = None, offline_store: ECDictStore | None = None,
     ) -> None:
         super().__init__(parent)
         self._initial_cfg = api_config
@@ -214,6 +221,10 @@ class SettingsDialog(QDialog):
         self.result_model = api_config.model
         self.result_proxy = api_config.proxy
         self.result_online_pronunciation = api_config.online_pronunciation
+        self._dictionary_config = dictionary_config or DictionaryConfig()
+        self._offline_store = offline_store or ECDictStore()
+        self.result_offline_enabled = self._dictionary_config.offline_enabled
+        self._closing = False
         self.api_key_changed = False
 
         self.setWindowFlags(
@@ -233,6 +244,8 @@ class SettingsDialog(QDialog):
         self.retranslate()
         language_events.changed.connect(self.retranslate)
 
+        height = QApplication.primaryScreen().availableGeometry().height()
+        self.resize(700, min(620, max(380, height - 80)))
         self.winId()
         apply_win11_dark_rounded(int(self.winId()), border_rgb=(55, 57, 62))
 
@@ -327,7 +340,24 @@ class SettingsDialog(QDialog):
         self._online_pronunciation = QCheckBox(self)
         form.addRow(self._online_pronunciation)
 
-        root.addLayout(form)
+        self._scroll = QScrollArea(self)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        body.setObjectName("SettingsBody")
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 8, 0)
+        body_layout.addLayout(form)
+        self._dictionary_panel = DictionaryPanel(
+            self._offline_store, self._dictionary_config, _DarkChevronCombo(body), body
+        )
+        self._dictionary_panel.download.clicked.connect(
+            lambda: self._dictionary_panel.start(proxy=self._proxy_edit.text().strip())
+        )
+        body_layout.addWidget(self._dictionary_panel)
+        body_layout.addStretch()
+        self._scroll.setWidget(body)
+        root.addWidget(self._scroll, 1)
 
         # Test connection strip
         test_row = QHBoxLayout()
@@ -361,12 +391,25 @@ class SettingsDialog(QDialog):
         self._save_btn.setCursor(Qt.PointingHandCursor)
         self._save_btn.setDefault(True)
         self._save_btn.clicked.connect(self._on_save)
+        self._dictionary_panel.busy_changed.connect(self._pack_busy_changed)
 
         footer.addWidget(self._open_cfg_btn)
         footer.addStretch(1)
         footer.addWidget(self._cancel_btn)
         footer.addWidget(self._save_btn)
         root.addLayout(footer)
+
+    def _pack_busy_changed(self, busy: bool) -> None:
+        self._save_btn.setEnabled(not busy)
+        if self._closing and not busy:
+            super().reject()
+
+    def reject(self) -> None:
+        if self._dictionary_panel.busy:
+            self._closing = True
+            self._dictionary_panel.cancel()
+            return
+        super().reject()
 
     def _load_initial_values(self) -> None:
         self._suppress_preset_sync = True
@@ -405,6 +448,7 @@ class SettingsDialog(QDialog):
         self._http_warning.setVisible(needs_http_warning(url))
 
     def retranslate(self) -> None:
+        self._dictionary_panel.retranslate()
         self.setWindowTitle(f"{APP_NAME} — {tr('settings')}")
         self._title.setText(tr("settings"))
         for key, label in self._form_labels.items():
@@ -606,6 +650,7 @@ class SettingsDialog(QDialog):
         self.result_model = model
         self.result_proxy = proxy
         self.result_online_pronunciation = self._online_pronunciation.isChecked()
+        self.result_offline_enabled = self._dictionary_panel.enabled.isChecked()
         self.result_ui_language = self._ui_language_combo.currentData()
         self.result_dictionary_language = self._dictionary_language_combo.currentData()
         self.accept()

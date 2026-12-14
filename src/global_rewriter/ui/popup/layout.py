@@ -153,6 +153,12 @@ def add_options(
     window._star_btn.clicked.connect(window._on_star_clicked)
     window._star_btn.hide()
 
+    window._deep_dive_btn = QPushButton(window)
+    window._deep_dive_btn.setObjectName("MiniPillBtn")
+    window._deep_dive_btn.setCursor(Qt.PointingHandCursor)
+    window._deep_dive_btn.clicked.connect(window.deep_dive_requested.emit)
+    window._deep_dive_btn.hide()
+
     # Write-only Diff comparison toggle
     window._diff_btn = QPushButton("", window)
     window._diff_btn.setObjectName("MiniPillBtn")
@@ -170,6 +176,7 @@ def add_options(
     toolbar_layout.addWidget(window._us_audio_btn)
     toolbar_layout.addWidget(window._uk_audio_btn)
     toolbar_layout.addWidget(window._star_btn)
+    toolbar_layout.addWidget(window._deep_dive_btn)
     toolbar_layout.addWidget(window._diff_btn)
     root_layout.addLayout(toolbar_layout)
 
@@ -198,7 +205,7 @@ def add_output(window: PopupWindow, root_layout: QVBoxLayout) -> None:
     window._error_key_btn = QPushButton("", window._error_banner)
     window._error_key_btn.setObjectName("InlineActionBtn")
     window._error_key_btn.setCursor(Qt.PointingHandCursor)
-    window._error_key_btn.clicked.connect(window.configure_key_requested.emit)
+    window._error_key_btn.clicked.connect(window._on_error_key_clicked)
     err_layout.addWidget(window._error_label, 1)
     err_layout.addWidget(window._error_key_btn)
     window._error_banner.hide()

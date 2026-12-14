@@ -17,6 +17,12 @@ proxy = ""
 # Set this option to false to use only local SAPI and bypass both online audio and its cache.
 # online_pronunciation = true
 
+[dictionary]
+# Local-first lookup when an optional ECDICT pack is installed. Downloads require a click in Settings.
+offline_enabled = true
+# Leave empty for the project's dictionary release. Only use a trusted HTTPS manifest.
+pack_manifest_url = ""
+
 [ui]
 # "auto" follows the Windows UI language. Use "zh-CN" for Simplified Chinese or "en" for English.
 ui_language = "auto"
