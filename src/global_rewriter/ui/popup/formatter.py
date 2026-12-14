@@ -1,0 +1,113 @@
+"""HTML for translated text, dictionary entries and inline writing comparisons."""
+
+from __future__ import annotations
+
+import html
+import re
+
+from global_rewriter.diff_view import render_inline_diff_html
+
+from .styles import OUTPUT_FONT_STACK
+
+_HEADWORD_IPA_RE = re.compile(r"^([A-Za-z][A-Za-z'’\-]{0,34})\s+(.+)$")
+_POS_LINE_RE = re.compile(r"^([a-zA-Z]{1,6}\.)\s*(.+)$")
+_EXAMPLE_PREFIX_RE = re.compile(r"^(例[：:]|e\.g\.[：:]?)\s*(.*)$", re.IGNORECASE)
+
+
+def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
+    """Format plain LLM output into clean, high-legibility dark-mode HTML.
+
+    In dictionary word-lookup mode, highlights the headword (21px bold) and core Chinese
+    definitions (17px bright medium) while keeping phonetics and examples understated.
+    In regular translation/writing mode, renders crisp 15px body text with airy line height.
+    """
+    font_stack = OUTPUT_FONT_STACK
+    if not raw_text:
+        return ""
+
+    if not is_word_lookup:
+        safe = html.escape(raw_text).replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = safe.split("\n")
+        body = "<br/>".join(paragraphs)
+        return (
+            f'<div style="font-family: {font_stack}; font-size: 15px; '
+            f'line-height: 145%; color: #F4F5F7;">{body}</div>'
+        )
+
+    lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    blocks: list[str] = []
+    in_examples = False
+    headword_done = False
+
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+
+        # 1. Headword + phonetics on one clean baseline (saves vertical space so examples fit without scrolling!)
+        if not headword_done:
+            headword_done = True
+            m_hw = _HEADWORD_IPA_RE.match(stripped)
+            if m_hw:
+                word = html.escape(m_hw.group(1))
+                ipa = html.escape(m_hw.group(2))
+                blocks.append(
+                    f'<p style="margin: 0 0 8px 0;">'
+                    f'<span style="font-size: 20px; font-weight: 700; color: #FFFFFF;">{word}</span>'
+                    f'&nbsp;&nbsp;&nbsp;'
+                    f'<span style="font-size: 12px; color: #9BA0AA;">{ipa}</span></p>'
+                )
+            else:
+                blocks.append(
+                    f'<p style="margin: 0 0 8px 0; font-size: 20px; font-weight: 700; '
+                    f'color: #FFFFFF;">{html.escape(stripped)}</p>'
+                )
+            continue
+
+        # 2. Example sentence block (muted secondary styling with compact top gap)
+        m_ex = _EXAMPLE_PREFIX_RE.match(stripped)
+        if m_ex:
+            in_examples = True
+            prefix = html.escape(m_ex.group(1))
+            if prefix.lower().startswith("e.g."):
+                prefix += " "
+            rest = html.escape(m_ex.group(2))
+            blocks.append(
+                f'<p style="margin: 10px 0 2px 0; font-size: 13px; line-height: 135%; color: #BCC1CB;">'
+                f'<span style="color: #7E8490;">{prefix}</span>{rest}</p>'
+            )
+            continue
+
+        if in_examples:
+            blocks.append(
+                f'<p style="margin: 0 0 2px 0; font-size: 12.5px; line-height: 135%; '
+                f'color: #9197A3;">{html.escape(stripped)}</p>'
+            )
+            continue
+
+        # 3. Core definition lines (hero content: 17px bright + blue italic POS tag)
+        m_pos = _POS_LINE_RE.match(stripped)
+        if m_pos:
+            pos = html.escape(m_pos.group(1))
+            meaning = html.escape(m_pos.group(2))
+            blocks.append(
+                f'<p style="margin: 0 0 4px 0; font-size: 17px; line-height: 138%; color: #F8FAFC;">'
+                f'<span style="font-size: 14.5px; color: #6EA1FF; font-weight: 600; '
+                f'font-style: italic;">{pos}</span>&nbsp;&nbsp;'
+                f'<span style="font-weight: 500;">{meaning}</span></p>'
+            )
+        else:
+            blocks.append(
+                f'<p style="margin: 0 0 4px 0; font-size: 16.5px; line-height: 138%; '
+                f'color: #F8FAFC; font-weight: 500;">{html.escape(stripped)}</p>'
+            )
+
+    return f'<div style="font-family: {font_stack};">{"".join(blocks)}</div>'
+
+
+def format_popup_html(
+    output: str, *, tab: str, diff_enabled: bool, source: str, is_word_lookup: bool
+) -> str:
+    if tab == "write" and diff_enabled and source:
+        return render_inline_diff_html(source, output)
+    return format_output_html(output, is_word_lookup=is_word_lookup)
