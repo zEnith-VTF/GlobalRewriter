@@ -122,6 +122,20 @@ if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
 
 匹配表示文件与公布的校验值一致，不能单独证明发布者身份。可查看[公开发布构建日志](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/release.yml)和[工作流](.github/workflows/release.yml)，也可[运行源码](#source)。
 
+### 构建来源证明
+
+从 v1.2.0 起，发布工作流会为 `GlobalRewriter.exe` 和 `SHA256SUMS.txt` 生成 [GitHub 制品证明](https://docs.github.com/en/actions/concepts/security/artifact-attestations)。在下载目录中使用 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) 验证 EXE。
+
+```powershell
+gh attestation verify .\GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
+```
+
+带签名的 SLSA 构建来源证明可确认这份 EXE 由本仓库的公开 GitHub Actions 工作流基于哪个源码提交构建。上面的命令会核对仓库。要限定到某个发布版本的提交，请追加 `--source-digest <commit-sha>`，将占位符替换为该提交的完整 Git 哈希。EXE 本身没有商业 Authenticode 代码签名，SmartScreen 仍可能提示风险。
+
+### VirusTotal 公开扫描报告
+
+从 v1.2.0 起，每个 Release 页面都会附上 VirusTotal 查询链接。也可以在 `SHA256SUMS.txt` 中找到 `GlobalRewriter.exe` 对应的 64 个十六进制字符，用它们替换 `https://www.virustotal.com/gui/file/<sha256>` 中的 `<sha256>` 后访问。查询只需哈希。新版本可能尚未收录，扫描未发现威胁也不能保证文件安全。
+
 ## 工作流对照
 
 以下依据各项目链接中的公开说明整理。**—** 表示未确认该项完整能力。浏览器扩展与可安装第三方插件的生态分别看待。没有进行跨产品内存跑分。

@@ -122,6 +122,20 @@ if ($expected.Count -ne 1 -or $actual -ne ($expected[0] -split '\s+')[0]) {
 
 A match verifies the file against the published checksum. It does not authenticate the publisher. Review the [public release build logs](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/release.yml) and [workflow](.github/workflows/release.yml), or [run the source](#source).
 
+### Build provenance attestation
+
+Starting with v1.2.0, the release workflow generates a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) for `GlobalRewriter.exe` and `SHA256SUMS.txt`. Verify the EXE with [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) in the download directory.
+
+```powershell
+gh attestation verify .\GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
+```
+
+The signed SLSA provenance links the exact EXE to the public GitHub Actions workflow and source commit that built it. The command checks the repository. To require a specific release commit, append `--source-digest <commit-sha>` with its full Git commit ID. The EXE has no commercial Authenticode signature, so SmartScreen may still warn you.
+
+### VirusTotal reports
+
+Each release from v1.2.0 includes a VirusTotal link. To look up the file yourself, replace `<sha256>` in `https://www.virustotal.com/gui/file/<sha256>` with the 64 characters next to `GlobalRewriter.exe` in `SHA256SUMS.txt`. The lookup uses only the hash. A new release may have no report yet, and a clean report cannot guarantee safety.
+
 ## Comparing workflows
 
 The table summarizes the linked project documentation. **—** means the exact workflow was not confirmed. A browser extension is distinct from a user-installable plugin system. No cross-product memory tests were run.
