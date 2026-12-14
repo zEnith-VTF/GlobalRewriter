@@ -240,3 +240,18 @@ def test_tray_export_success_cancel_failure_and_translation(tmp_path, monkeypatc
     finally:
         ctrl.shutdown()
         i18n.set_language(previous)
+
+
+def test_ocr_diagnostic_allowlist(tmp_path):
+    from global_rewriter.config import OcrConfig
+
+    cfg = AppConfig(ocr=OcrConfig(False, "vision", "private-language", "private-model", True))
+    path = tmp_path / "missing.log"
+    report = diagnostics.build_redacted_diagnostics(cfg, log_path=path)
+    assert [line for line in report.splitlines() if line.startswith("ocr.")] == [
+        "ocr.enabled = False", "ocr.engine = vision", "ocr.auto_fallback_to_vision = True",
+    ]
+    assert "private" not in report
+    untrusted = replace(cfg, ocr=OcrConfig(engine="private-engine"))
+    report = diagnostics.build_redacted_diagnostics(untrusted, log_path=path)
+    assert "private-engine" not in report and "ocr.engine = windows" in report

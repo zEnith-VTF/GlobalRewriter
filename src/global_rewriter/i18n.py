@@ -320,6 +320,7 @@ _COPY = {
     ),
     "ocr_disabled": ("截屏识别已关闭。", "Screenshot OCR is disabled."),
     "ocr_cancelled": ("已取消截屏识别。", "Screenshot OCR cancelled."),
+    "ocr_auth": ("视觉模型认证失败，请检查凭据。", "Vision authentication failed. Check your credentials."),
     "ocr_engine_unavailable": ("无法识别此图片，请检查识别引擎和图片。", "Check the OCR engine and image."),
     "auth": (
         "API 认证失败 ({status})，请检查 API Key 或权限。",

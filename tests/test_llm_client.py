@@ -406,3 +406,118 @@ def test_local_request_does_not_follow_redirect_or_reuse_other_endpoint_key():
         assert urls == ["localhost"]
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_vision_request_payload_and_auth(local):
+    import base64
+
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "\nOCR result\n"}}]})
+
+    base = "http://127.0.0.1:11434/v1" if local else "https://provider.test/v1"
+    cfg = ApiConfig(base_url=base, model="minicpm-v", timeout_seconds=18, proxy="http://proxy.test:3128")
+    client = LLMClient(cfg, httpx.MockTransport(handler))
+    png = b"mock image"
+    try:
+        result = client.complete_vision_once(
+            system_prompt="Transcribe", png_bytes=png, api_key=None if local else "fixture",
+            model_override="" if local else "  qwen2.5vl  ", expected_base_url=base,
+        )
+    finally:
+        client.close()
+    assert result == "OCR result" and len(requests) == 1
+    request = requests[0]
+    assert request.url == base + "/chat/completions"
+    assert request.headers.get("authorization") == (None if local else "Bearer fixture")
+    assert request.extensions["timeout"]["read"] == 18
+    payload = json.loads(request.content)
+    assert payload["stream"] is False
+    assert payload["model"] == ("minicpm-v" if local else "qwen2.5vl")
+    system, user = payload["messages"]
+    assert system == {"role": "system", "content": "Transcribe"}
+    assert user["role"] == "user"
+    text, image = user["content"]
+    assert text["type"] == "text" and text["text"]
+    assert image["type"] == "image_url"
+    prefix, data = image["image_url"]["url"].split(",", 1)
+    assert prefix == "data:image/png;base64"
+    assert base64.b64decode(data, validate=True) == png
+
+
+@pytest.mark.parametrize(
+    "status,detail,code",
+    [
+        (400, "Vision unavailable", "vision_unsupported"),
+        (400, "image_url not allowed", "vision_unsupported"),
+        (422, "Multimodal request", "vision_unsupported"),
+        (422, "content must be a string", "vision_unsupported"),
+        (400, "other provider error", "network"),
+        (401, "auth", "auth"),
+        (403, "auth", "auth"),
+        (200, "", "no_text"),
+        (307, "redirect", "network"),
+        (500, "internal", "network"),
+        (0, "timeout", "timeout"),
+        (0, "connect", "network"),
+    ],
+)
+def test_vision_safe_provider_errors(status, detail, code):
+    from global_rewriter.i18n import Message
+    from global_rewriter.ocr_engine import OcrError
+
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        if not status:
+            raise (httpx.ReadTimeout if detail == "timeout" else httpx.ConnectError)("hidden detail")
+        return httpx.Response(
+            status, headers={"Location": "https://redirect.test"}, json={"error": {"message": detail}}
+        )
+
+    client = LLMClient(ApiConfig(base_url="https://example.test"), httpx.MockTransport(handler))
+    try:
+        with pytest.raises(OcrError) as error:
+            client.complete_vision_once(system_prompt="", png_bytes=b"fixture", api_key="fixture")
+        assert error.value.code == code
+        assert isinstance(error.value.user_message, Message)
+        assert len(requests) == 1
+    finally:
+        client.close()
+
+
+def test_vision_consent_cancel_and_endpoint_guards():
+    from global_rewriter.ocr_engine import OcrError
+
+    requests = []
+    stop = threading.Event()
+
+    def cancel_in_flight(request):
+        requests.append(request)
+        stop.set()
+        return httpx.Response(200, json={"choices": [{"message": {"content": "discard"}}]})
+
+    client = LLMClient(ApiConfig(), httpx.MockTransport(cancel_in_flight))
+
+    def invoke(code, key="fixture", expected=None):
+        with pytest.raises(OcrError) as error:
+            client.complete_vision_once(
+                system_prompt="", png_bytes=b"fixture", api_key=key, expected_base_url=expected, cancel_event=stop
+            )
+        assert error.value.code == code
+
+    try:
+        invoke("missing_key", None)
+        invoke("cancelled", expected="https://old.test")
+        stop.set()
+        invoke("cancelled")
+        assert not requests
+        stop.clear()
+        invoke("cancelled")
+        assert len(requests) == 1
+    finally:
+        client.close()

@@ -123,6 +123,19 @@ def _run_qt(smoke: bool, measure: bool, log_path) -> int:
         pass
 
     if smoke:
+        # Fail the smoke run if the frozen projections or their data tables are missing.
+        from PyQt5.QtGui import QImage
+
+        from global_rewriter.ocr_engine import OcrError, WindowsOcrEngine
+
+        blank = QImage(128, 64, QImage.Format_RGB32)
+        blank.fill(Qt.white)
+        try:
+            WindowsOcrEngine().recognize_qimage(blank)
+        except OcrError as exc:
+            if exc.code not in {"no_language_pack", "no_text"}:
+                raise
+        logger.info("Windows OCR imports ready")
         logger.info("Smoke test ready GUI PID=%d", os.getpid())
         QTimer.singleShot(1_500, Qt.PreciseTimer, app.quit)
     elif measure:

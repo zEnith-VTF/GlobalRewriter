@@ -24,6 +24,7 @@ _URL = re.compile(r"""(?i)\b(?:https?|socks[45]h?)://[^\s<>"']+""")
 _HANDLING = threading.local()
 
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"""(?i)data:image/[^\s"'<>]+"""), "[REDACTED IMAGE]"),
     (
         re.compile(r"""(?i)(authorization["']?\s*[:=]\s*["']?(?:bearer|basic|token)\s+)[^\s"',;}\]]+"""),
         r"\1[REDACTED]",

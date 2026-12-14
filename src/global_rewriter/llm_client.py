@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import json
 import logging
@@ -505,6 +506,78 @@ class LLMClient:
                     )
                 raise err from None
         raise LLMError("network", Message("network"))
+
+    def complete_vision_once(
+        self,
+        *,
+        system_prompt: str,
+        png_bytes: bytes,
+        api_key: str | None,
+        model_override: str = "",
+        expected_base_url: str | None = None,
+        cancel_event: threading.Event | None = None,
+        mode_tag: str = "ocr:vision",
+    ) -> str:
+        """Send one image to the selected provider. Never log payloads or follow redirects."""
+        from global_rewriter.ocr_engine import OcrError
+
+        def check_cancel() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise OcrError("cancelled")
+
+        check_cancel()
+        client = None
+        try:
+            cfg, client, headers = self._request_context(api_key, expected_base_url)
+            encoded = base64.b64encode(png_bytes).decode("ascii")
+            content = [
+                {"type": "text", "text": "Transcribe the text in this image."},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64," + encoded}},
+            ]
+            payload = {
+                "model": model_override.strip() or cfg.model,
+                "temperature": 0,
+                "stream": False,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": content},
+                ],
+            }
+            check_cancel()
+            with client.stream(
+                "POST", self._endpoint(cfg), headers=headers, json=payload,
+                timeout=cfg.timeout_seconds, follow_redirects=False,
+            ) as response:
+                check_cancel()
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    check_cancel()
+                    body.extend(chunk)
+                check_cancel()
+                if response.status_code in (400, 422):
+                    detail = body[:8192].lower()
+                    if any(word in detail for word in (b"vision", b"image", b"multimodal", b"content")):
+                        raise OcrError("vision_unsupported")
+                if response.status_code >= 300:
+                    raise self._map_http_status(response.status_code)
+                choices = json.loads(body).get("choices") or []
+                text = (choices[0].get("message") or {}).get("content") if choices else None
+                if not isinstance(text, str) or not text.strip():
+                    raise OcrError("no_text")
+                return self._clean_output(text)
+        except OcrError:
+            raise
+        except Exception as exc:
+            if client is not None and isinstance(exc, httpx.TransportError):
+                self._invalidate_client(client)
+            mapped = self._map_exception(exc)
+            if mapped.code in {"timeout", "missing_key", "auth", "network", "cancelled"}:
+                error = OcrError(mapped.code, mapped.user_message)
+            else:
+                error = OcrError("network", Message("network_error"))
+        # Outside the handler so the public exception has no private exception context.
+        check_cancel()
+        raise error
 
     def stream_completion(
         self,

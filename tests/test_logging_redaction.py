@@ -74,3 +74,47 @@ def test_llm_client_never_logs_key_or_user_text(tmp_path: Path) -> None:
 def test_sanitize_text_patterns() -> None:
     assert "sk-1234567890abcdef" not in sanitize_text("bad key sk-1234567890abcdef here")
     assert "supersecretvalue" not in sanitize_text("Authorization: Bearer supersecretvalue")
+
+
+def test_vision_never_logs_or_chains_payloads(tmp_path, caplog):
+    import base64
+    import traceback
+
+    from global_rewriter.ocr_engine import OcrError
+
+    path = init_logging(tmp_path)
+    data = b"synthetic sensitive pixels"
+    encoded = base64.b64encode(data).decode("ascii")
+    url = "data:image/png;base64," + encoded
+    output = "private transcription 6789"
+    key = "fixture-credential-5678"
+    private = " ".join((url, output, key))
+    assert sanitize_text(url) == "[REDACTED IMAGE]"
+
+    def handler(request):
+        if mode == "ok":
+            return httpx.Response(200, json={"choices": [{"message": {"content": output}}]})
+        if mode == "bad":
+            return httpx.Response(400, text=private)
+        if mode == "json":
+            return httpx.Response(200, text=private)
+        raise httpx.ReadTimeout(private)
+
+    exceptions = []
+    client = LLMClient(ApiConfig(), httpx.MockTransport(handler))
+    try:
+        for mode in ("ok", "bad", "json", "timeout"):
+            try:
+                result = client.complete_vision_once(
+                    system_prompt=private, png_bytes=data, api_key=key, mode_tag=private
+                )
+                assert mode == "ok" and result == output
+            except OcrError as exc:
+                assert exc.__context__ is None
+                exceptions.extend(traceback.format_exception(exc))
+    finally:
+        client.close()
+    assert exceptions
+    public = path.read_text(encoding="utf-8") + caplog.text + "".join(exceptions)
+    for sensitive in ("base64", "data:image", encoded, output, key):
+        assert sensitive not in public
