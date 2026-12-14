@@ -11,7 +11,7 @@
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
 [![Portable EXE 27.773 MB](https://img.shields.io/badge/Portable%20EXE-27.773%20MB-1262D6)](#footprint)
 [![Private commit 36.234 MiB](https://img.shields.io/badge/Private%20commit-36.234%20MiB-1262D6)](#footprint)
-[![307 tests](https://img.shields.io/badge/Tests-307%20passed-22863A)](#source)
+[![426 tests](https://img.shields.io/badge/Tests-426%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
@@ -65,7 +65,8 @@ Start Ollama. Select **Local Ollama**, check `http://127.0.0.1:11434/v1` and cho
 
 - **Translate** detects Chinese and English automatically or uses a selected target, including custom languages. Results stream into a resizable two-tab popup. Read-only selections support **Copy** and disable **Replace**.
 - **Write** rewrites Chinese into English or polishes English. Choose Natural, Formal, Casual or Grammar only, or add a one-off instruction and press Enter. **Diff** highlights word-level edits. Copy and Replace use clean text.
-- **Dictionary** opens for single English words on supported browser pages when the target is Auto or matches the definition language. A cached entry avoids a new model request. Star a word and use **Export vocabulary** in the tray for Markdown, UTF-8 CSV or a TSV file you can import into Anki.
+- **Dictionary** opens for single English words on supported browser pages when the target is Auto or matches the definition language. Forms such as *ran* and *running* share a cached definition and a single favorite under *run*. Star a word to save it. Existing favorites upgrade on the next change, retaining the original entries.
+- **Export vocabulary** in the tray creates Markdown, UTF-8 CSV or [Anki TSV](https://docs.ankiweb.net/manual/importing/text-files#file-headers). In Anki 2.1.54 or later, map the first five columns to word, phonetic, part of speech, definition and example fields. The header identifies column six as tags.
 - **Offline dictionary (ECDICT)** in Settings lets you download a Standard or Full pack when published, or import a compatible `.sqlite` or `.sqlite.gz` file. Both use `%LOCALAPPDATA%\GlobalRewriter\dicts\ecdict.sqlite`. Local hits need no key. **AI Deep Dive** asks your model for examples and collocations. Misses follow the usual cache and model path. See the [pack build instructions](CONTRIBUTING.md#building-optional-ecdict-packs).
 - **Language** in the tray and **Interface language** in Settings switch immediately between English, Simplified Chinese and the system default. Chinese Windows locales select Simplified Chinese, all others select English. **Dictionary definitions** can follow the interface or stay in either language. Switching languages keeps the open result and makes no new request. Regenerate to request a new definition.
 - **Advanced (config.toml)** lets you change prompts, providers, shortcuts, selection delays and application exclusions. Use **Reload configuration** after editing. The client supports OpenAI-compatible Chat Completions, model discovery and automatic proxy refresh. Check the [configuration template](config.example.toml).

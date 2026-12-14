@@ -190,7 +190,7 @@ class PopupWindow(QWidget):
         self._star_btn.setToolTip(tr("unstar" if is_favorite else "star"))
 
     def set_word_hint(self, lemma: str, surface: str) -> None:
-        self._word_hint = f"{lemma} ← {surface}" if lemma != surface.lower() else ""
+        self._word_hint = f"{lemma} ← {surface}" if lemma.lower() != surface.lower() else ""
 
     def set_offline_card(self, offline: bool) -> None:
         self._offline_card = offline

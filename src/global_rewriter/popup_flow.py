@@ -178,7 +178,7 @@ class PopupFlow:
                 app._word_language = definitions
                 app._popup.set_context_badges(translate_direction=("dictionary", definitions))
                 app._popup.set_word_hint(entry.word, entry.surface)
-                app._popup.set_favorite_state(app._dict_store.is_favorite(entry.word))
+                app._popup.set_favorite_state(app._dict_store.record_surface(entry.word, entry.surface))
                 app._popup.set_offline_card(True)
                 app._popup.show_cached_result(entry.card_text(definitions), True, Message("dict_hit"))
                 return
@@ -196,7 +196,7 @@ class PopupFlow:
                 word = lemmatize_english_word(ctx.text)
                 app._word_result = word
                 app._popup.set_word_hint(word.lemma, word.surface)
-                app._popup.set_favorite_state(app._dict_store.is_favorite(word.lemma))
+                app._popup.set_favorite_state(app._dict_store.record_surface(word.lemma, word.surface))
             cache_key = ("dictionary" if is_dict_card else "translate", resolved_target)
             mode_tag = "popup:dictionary" if is_dict_card else "popup:translate"
         else:
@@ -348,8 +348,23 @@ class PopupFlow:
         ctx = app._active_selection
         if ctx is None:
             return
-        headword = app._word_result.lemma if app._word_result else ctx.text.strip()
-        starred = app._dict_store.toggle_favorite(headword, definition_text)
+        word = app._word_result or lemmatize_english_word(ctx.text)
+        entry = app._offline_entry
+        lang = app._word_language or dictionary_language(app._config.ui.dictionary_language)
+        if entry:
+            if lang == "en" and not entry.definition:
+                lang = "zh-CN"
+            elif lang == "zh-CN" and not entry.translation:
+                lang = "en"
+        try:
+            starred = app._dict_store.toggle_favorite(
+                word.surface, entry.card_text(lang, include_badges=False) if entry else definition_text,
+                lemma=word.lemma, lang=lang, source="ecdict" if entry else "ai",
+                tags=entry.tags if entry else None, raw_text=definition_text,
+            )
+        except (OSError, ValueError):
+            app._tray.notify(APP_NAME, tr("vocab_save_failed"), is_error=True)
+            return
         app._popup.set_favorite_state(starred)
         app._tray.set_vocab_count(app._dict_store.favorite_count())
 
@@ -361,16 +376,20 @@ class PopupFlow:
                 is_error=False,
             )
             return
-        default_name = str(Path.home() / "Desktop" / tr("vocab_file"))
-        file_path, _ = QFileDialog.getSaveFileName(
+        file_path, selected_filter = QFileDialog.getSaveFileName(
             None,
             f"{APP_NAME} — {tr('export_title')}",
-            default_name,
+            Path(tr("vocab_file")).stem,
             tr("filters"),
         )
         if not file_path:
             return
         try:
+            if not Path(file_path).suffix:
+                suffix = next((s for s in (".tsv", ".csv") if f"*{s}" in selected_filter), ".md")
+                file_path += suffix
+                if Path(file_path).exists():
+                    raise FileExistsError
             count = app._dict_store.export_favorites(Path(file_path))
             app._tray.notify(
                 APP_NAME,

@@ -447,6 +447,7 @@ class TrayManager(QObject):
 
     def set_vocab_count(self, count: int) -> None:
         self._vocab_count = count
+        self._export_vocab_action.setToolTip(tr("vocab_export_tip"))
         self._export_vocab_action.setText(
             tr("export_count", count=count) if count > 0 else tr("export")
         )

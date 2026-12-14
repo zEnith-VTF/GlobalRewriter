@@ -475,6 +475,41 @@ def test_offline_card_needs_no_cloud_key_then_explicit_deep_dive(
     assert args["api_key"] is None and args["expected_base_url"].startswith("http://127.")
     assert not popup._deep_dive_btn.isVisible() and "mile" in popup._current_output
     assert ctrl._dict_store.get_cached("run", language) is None
+    popup._star_btn.click()
+    saved, = ctrl._dict_store.list_favorites()
+    assert (saved.lemma, saved.source, saved.lang) == ("run", "ai", language)
+    assert saved.example == "Run a mile." and saved.surface_forms == ["running"]
+
+
+def test_offline_favorite_to_tray_anki_export(ctrl, app, ecdict_packs, tmp_path, monkeypatch):
+    from PyQt5.QtWidgets import QFileDialog
+
+    from global_rewriter.dict_store import DictionaryStore
+
+    ctrl._offline_dict.import_file(ecdict_packs / "ecdict-full.sqlite.gz")
+    for form in ("running", "ran", "run"):
+        ctx = SelectionContext(form, 1, 1, "msedge.exe", False, 90, 130, gesture="double_click")
+        ctrl._on_probe_ready_main(ctrl._probe_seq, ctx)
+        settle(app)
+        if form == "running":
+            ctrl._popup._star_btn.click()
+        assert ctrl._popup._is_favorite
+        assert ctrl._dict_store.is_favorite(form)
+    ctrl._llm.stream_completion.assert_not_called()
+    saved, = DictionaryStore(tmp_path).list_favorites()
+    assert (saved.lemma, saved.source, saved.lang) == ("run", "ecdict", "zh-CN")
+    assert saved.phonetic == "/rʌn/" and saved.pos == "v. n."
+    assert saved.definition == "v. 跑步\nn. 赛跑"
+    assert saved.surface_forms == ["running", "ran"]
+    assert {"cet4", "ielts", "collins-5", "oxford"} <= set(saved.tags)
+    assert "cet4" in saved.raw_text
+    assert "(1)" in ctrl._tray._export_vocab_action.text()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(tmp_path / "notes"), "Anki (*.tsv)"))
+    ctrl._tray._export_vocab_action.trigger()
+    rows = (tmp_path / "notes.tsv").read_text(encoding="utf8").splitlines()
+    assert len(rows) == 5 and rows[3] == "#tags column:6"
+    assert rows[4].split("\t") == ["run", "/rʌn/", "v. n.", "v. 跑步<br>n. 赛跑", "", " ".join(saved.tags)]
+    assert ctrl._tray.notify.call_args.args[1] == i18n.tr("exported", count=1, name="notes.tsv")
 
 
 def test_offline_disabled_or_miss_uses_normal_cache(ctrl, ecdict_packs):

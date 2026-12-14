@@ -281,6 +281,17 @@ _COPY = {
     "reload_title": ("配置重载提示", "Configuration warnings"),
     "reloaded": ("配置与快捷键已重新加载。", "Configuration and shortcuts reloaded."),
     "vocab": ("生词本", "Vocabulary"),
+    "vocab_forms": ("遇到的词形", "Seen forms"),
+    "vocab_phonetic": ("音标", "Phonetic"),
+    "vocab_pos": ("词性", "Part of speech"),
+    "vocab_definition": ("释义", "Definition"),
+    "vocab_example": ("例句", "Example"),
+    "vocab_tags": ("标签", "Tags"),
+    "vocab_export_tip": ("导出 Markdown、CSV 或 Anki 六列 TSV", "Export Markdown, CSV or six-column Anki TSV"),
+    "vocab_save_failed": (
+        "无法保存生词本，请检查文件版本和写入权限。",
+        "Could not save vocabulary. Check the file version and write permissions.",
+    ),
     "added": ("收藏时间：{date}", "Saved on {date}"),
     "auth": (
         "API 认证失败 ({status})，请检查 API Key 或权限。",

@@ -86,7 +86,7 @@ class OfflineDictEntry:
             tags.append(f"collins-{self.collins}")
         return tags
 
-    def card_text(self, language: str) -> str:
+    def card_text(self, language: str, *, include_badges: bool = True) -> str:
         head = self.word
         if self.phonetic:
             head += "   /" + self.phonetic.strip("/") + "/"
@@ -105,7 +105,7 @@ class OfflineDictEntry:
         ranks = [n for n in (self.bnc, self.frq) if n > 0]
         if ranks and min(ranks) <= 10000:
             badges.append(tr("dict_frequency", rank=min(ranks)))
-        if badges:
+        if badges and include_badges:
             parts.append(" · ".join(badges))
         return "\n".join(parts)
 
