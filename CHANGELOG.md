@@ -4,6 +4,11 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+
+- A standard-library generator and [local submission guide](docs/PACKAGING.md) for WinGet and Scoop manifests, with candidates for the published v1.2.0 Windows EXE.
+- [Code signing preparation](docs/CODE_SIGNING.md) covering SignPath Foundation eligibility, draft application materials and a proposed release workflow. The v1.2.0 EXE remains unsigned.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added
