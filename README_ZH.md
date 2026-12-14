@@ -9,8 +9,8 @@
 [![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
-[![Portable EXE 27.773 MB](https://img.shields.io/badge/Portable%20EXE-27.773%20MB-1262D6)](#footprint)
-[![Private commit 36.234 MiB](https://img.shields.io/badge/Private%20commit-36.234%20MiB-1262D6)](#footprint)
+[![Portable EXE 28.718 MB](https://img.shields.io/badge/Portable%20EXE-28.718%20MB-1262D6)](#footprint)
+[![Private commit 37.070 MiB](https://img.shields.io/badge/Private%20commit-37.070%20MiB-1262D6)](#footprint)
 [![529 tests](https://img.shields.io/badge/Tests-529%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
@@ -159,16 +159,24 @@ gh attestation verify .\GlobalRewriter.exe -R zEnith-VTF/GlobalRewriter
 
 托盘应用使用五个直接运行时依赖。PyQt5 构建界面，httpx 流式获取模型响应，keyring 对接 Windows 凭据管理器，comtypes 与 pywin32 连接系统能力。客户端使用 Win32 输入钩子、UI Automation 和逐显示器 DPI 感知，无内嵌浏览器引擎。
 
-以下为 **v1.1.0** 本地构建的一次实测结果。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
+以下为 **v1.2.0** 本地构建的一次实测结果。环境为 Windows 11 x64 `10.0.26300.0`、24 个逻辑处理器、Python 3.11.0、PyInstaller 6.22.3、PowerShell 7.6.11。正式发布包与其他机器的结果可能不同。
 
 | 指标 | 实测结果 |
 | --- | --- |
-| 单文件 EXE | 27,772,511 字节，换算后约 26.486 MiB 或 27.773 MB |
-| [私有提交内存](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,994,496 字节（36.234 MiB） |
-| [工作集](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64)相加 | 77,332,480 字节（73.750 MiB） |
-| 按整机归一化的空闲 CPU | 稳定 18 秒后采样 8.014 秒，观测值 0.000000% |
+| 单文件 EXE | 28,718,051 字节，换算后约 27.388 MiB 或 28.718 MB |
+| [私有工作集](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 35,020,800 字节（33.398 MiB） |
+| [私有提交内存](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 38,871,040 字节（37.070 MiB） |
+| [工作集](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64)相加 | 79,151,104 字节（75.484 MiB） |
+| 按整机归一化的空闲 CPU | 稳定 18 秒后采样 8.016 秒，观测值 0.008122% |
 
-[测量脚本](scripts/measure_footprint.ps1)在 `build/footprint/` 下使用隔离配置。托盘与钩子已加载，暂停输入处理，不注册快捷键，跳过凭据和开机自启状态查询。期间不执行翻译，Qt 事件循环在 30 秒后正常退出。统计包括单文件启动器和 GUI 子进程。`PrivateMemorySize64` 为私有提交字节，可能包含已换出的内存。`WorkingSet64` 为驻留页面，相加可能重复计算共享页。内存取采样结束时的快照。CPU 为两个进程的 CPU 时间增量之和除以实际采样时长和逻辑处理器数，再乘 100。本次未测到 CPU 时间增量，其他运行条件下可能不同。
+[测量脚本](scripts/measure_footprint.ps1)在 `build/footprint/` 下使用隔离配置。托盘与钩子已加载，暂停输入处理，不注册快捷键，跳过凭据和开机自启状态查询。期间不执行翻译，Qt 事件循环在 30 秒后正常退出。统计包括单文件启动器和 GUI 子进程。私有工作集只计算驻留的私有内存页。`PrivateMemorySize64` 为私有提交字节，可能包含已换出的内存。`WorkingSet64` 为驻留页面，相加可能重复计算共享页。内存取采样结束时的快照。CPU 为两个进程的 CPU 时间增量之和除以实际采样时长和逻辑处理器数，再乘 100。本次采样的两个进程共计使用 0.015625 秒 CPU 时间，其他运行条件下可能不同。
+
+两档可选词库均由 [ECDICT 的 MIT 许可数据](https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a) 构建，单独分发。下表为词库版本 `ecdict-v1` 的实测数据。上面的 EXE 大小和空闲基准均未计入词库。
+
+| 词库 | 词条数 | 下载大小（gzip） | 安装大小（SQLite） |
+| --- | ---: | ---: | ---: |
+| 精简高频档 | 59,137 | 7,054,610 字节 | 13,606,912 字节 |
+| 完整词典档 | 770,611 | 39,196,369 字节 | 90,746,880 字节 |
 
 <a id="source"></a>
 ## 从源码运行、测试与复现
@@ -184,7 +192,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-先从托盘退出程序。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。v1.1.0 通过 **147 项测试**，包含 Windows 集成测试。
+如果正在运行输出目录中的程序，请先从托盘退出该程序再重新打包。在项目根目录用 PowerShell 7.2+ 运行测试、打包并测量。测量期间请保持桌面空闲。v1.2.0 通过 **529 项测试**，包含 Windows 集成测试。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:
