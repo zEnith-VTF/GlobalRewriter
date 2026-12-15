@@ -32,6 +32,7 @@ class OcrFlow(QObject):
         self._stop: threading.Event | None = None
         self._anchor = (0, 0)
         self._windows = False
+        self._action = "translate"
         self.finished.connect(self._finish)
         app.screenshot_ocr_requested.connect(self.begin)
         app._popup.copy_ocr_requested.connect(self.copy_original)
@@ -72,16 +73,18 @@ class OcrFlow(QObject):
         self.cancel()
         self.app._tray.notify(APP_NAME, tr("ocr_capture_error"), is_error=True)
 
-    def _selected(self, png: bytes, x: int, y: int) -> None:
+    def _selected(self, png: bytes, x: int, y: int, action: str = "translate") -> None:
+        mode = action if action in ("translate", "copy_only", "vision") else "translate"
         self.overlay = None
         self.app._hooks.selection_enabled = self.app._selection_hook_needed
         self.app._ocr_png_bytes = png
         self._anchor = (x, y)
-        self._start(vision=False)
+        self._start(vision=mode == "vision", action=mode)
 
     def cancel(self) -> None:
         app = self.app
         self._defer.stop()
+        self._action = "translate"
         if self.overlay is not None:
             self.overlay.release()
             self.overlay = None
@@ -108,10 +111,11 @@ class OcrFlow(QObject):
 
     def retry_with_vision(self) -> None:
         if self._windows and self._stop is None and self.app._ocr_png_bytes is not None:
-            self._start(vision=True)
+            self._start(vision=True, action="translate")
 
-    def _start(self, *, vision: bool) -> None:
+    def _start(self, *, vision: bool, action: str = "translate") -> None:
         app = self.app
+        self._action = action
         config = app._config.ocr
         if vision:
             config = replace(config, engine="vision")
@@ -151,6 +155,7 @@ class OcrFlow(QObject):
         app = self.app
         app._hooks.ocr_active = False
         self._stop = None
+        action, self._action = self._action, "translate"
         app._status_pill.dismiss()
         x, y = self._anchor
         if isinstance(result, OcrError):
@@ -167,6 +172,15 @@ class OcrFlow(QObject):
             app._popup.open_for_selection(ctx.text, False, x, y, ocr=True)
             app._popup.show_error(result.user_message, show_key_button=result.code in ("missing_key", "auth"))
             app._hooks.popup_visible = True
+            return
+        if action == "copy_only":
+            copied = app._popup_flow.copy_text(app, result.text)
+            app._ocr_png_bytes = None
+            app._active_selection = None
+            self._windows = False
+            app._popup.set_ocr_actions()
+            if copied:
+                app._tray.notify(APP_NAME, tr("ocr_copied", count=len(result.text.strip())), is_error=False)
             return
         self._windows = result.engine == "windows"
         ctx = SelectionContext(result.text, 0, 0, "", False, x, y, gesture="ocr")

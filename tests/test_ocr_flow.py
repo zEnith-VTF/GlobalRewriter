@@ -8,11 +8,11 @@ from unittest.mock import Mock
 import pytest
 from PyQt5.QtCore import QPoint, QRect, Qt
 from PyQt5.QtGui import QImage
-from PyQt5.QtTest import QTest
+from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication
 
-from global_rewriter import controller, i18n, ocr_flow
-from global_rewriter.config import OcrConfig, load_config
+from global_rewriter import controller, i18n, ocr_flow, secrets_store
+from global_rewriter.config import ApiConfig, OcrConfig, load_config
 from global_rewriter.ocr_engine import OcrError, OcrResult, image_to_png
 from global_rewriter.ui import screenshot_overlay as screen
 from global_rewriter.win32_input import SelectionGestureEvent
@@ -122,6 +122,9 @@ def test_hotkey_to_real_offline_dictionary_and_controls(ctrl, app, monkeypatch, 
     overlay.mouseMoveEvent(None)
     assert not overlay.grab().isNull()
     QTest.mouseRelease(overlay, Qt.LeftButton)
+    assert overlay.state == "adjusting" and overlay.isVisible() and ctrl._ocr_png_bytes is None
+    assert not overlay.grab().isNull()
+    QTest.keyClick(overlay, Qt.Key_Return)
     assert ctrl._status_pill.isVisible()
     popup = ctrl._popup
     wait(app, popup.isVisible)
@@ -307,3 +310,365 @@ def test_gdi_uses_virtual_origin_and_always_releases_handles(copied, rows):
     gdi.DeleteObject.assert_called_once_with(102)
     gdi.DeleteDC.assert_called_once_with(101)
     user.ReleaseDC.assert_called_once_with(None, 100)
+
+
+def test_adjust_selection_rect_handles_move_min_size_and_clamping():
+    bounds = QRect(-200, -40, 500, 300)
+    base = QRect(-100, 20, 120, 80)
+
+    assert screen.adjust_selection_rect(bounds, base, "nw", QPoint(-15, -10)) == QRect(-115, 10, 135, 90)
+    assert screen.adjust_selection_rect(bounds, base, "n", QPoint(99, -15)) == QRect(-100, 5, 120, 95)
+    assert screen.adjust_selection_rect(bounds, base, "ne", QPoint(25, -5)) == QRect(-100, 15, 145, 85)
+    assert screen.adjust_selection_rect(bounds, base, "e", QPoint(30, 99)) == QRect(-100, 20, 150, 80)
+    assert screen.adjust_selection_rect(bounds, base, "se", QPoint(20, 15)) == QRect(-100, 20, 140, 95)
+    assert screen.adjust_selection_rect(bounds, base, "s", QPoint(-99, 25)) == QRect(-100, 20, 120, 105)
+    assert screen.adjust_selection_rect(bounds, base, "sw", QPoint(-10, 20)) == QRect(-110, 20, 130, 100)
+    assert screen.adjust_selection_rect(bounds, base, "w", QPoint(10, -99)) == QRect(-90, 20, 110, 80)
+
+    # Enforce 8x8 minimum when dragged past the opposite edge.
+    assert screen.adjust_selection_rect(bounds, base, "w", QPoint(500, 0)) == QRect(12, 20, 8, 80)
+    assert screen.adjust_selection_rect(bounds, base, "e", QPoint(-500, 0)) == QRect(-100, 20, 8, 80)
+    assert screen.adjust_selection_rect(bounds, base, "n", QPoint(0, 500)) == QRect(-100, 92, 120, 8)
+    assert screen.adjust_selection_rect(bounds, base, "s", QPoint(0, -500)) == QRect(-100, 20, 120, 8)
+
+    # Clamp resize and move strictly inside negative-origin virtual desktop bounds.
+    assert screen.adjust_selection_rect(bounds, base, "nw", QPoint(-500, -500)) == QRect(-200, -40, 220, 140)
+    assert screen.adjust_selection_rect(bounds, base, "se", QPoint(900, 900)) == QRect(-100, 20, 400, 240)
+    assert screen.adjust_selection_rect(bounds, base, "move", QPoint(-500, -500)) == QRect(-200, -40, 120, 80)
+    assert screen.adjust_selection_rect(bounds, base, "move", QPoint(900, 900)) == QRect(180, 180, 120, 80)
+
+
+def _make_overlay(monkeypatch, bounds=None):
+    image, default_bounds = desktop()
+    if bounds is not None:
+        image = QImage(bounds.width(), bounds.height(), QImage.Format_RGB32)
+        image.fill(Qt.white)
+    else:
+        bounds = default_bounds
+    overlay = screen.ScreenshotOverlay(image, bounds)
+    overlay.setAttribute(Qt.WA_DontShowOnScreen)
+    overlay.setAttribute(Qt.WA_ShowWithoutActivating)
+    overlay.resize(bounds.size())
+    overlay.present()
+    return overlay
+
+
+def _drag_to_adjust(overlay, monkeypatch, start, end):
+    pos = [start]
+    monkeypatch.setattr(screen, "get_cursor_physical_pos", lambda: pos[0])
+    QTest.mousePress(overlay, Qt.LeftButton)
+    pos[0] = end
+    overlay.mouseMoveEvent(None)
+    QTest.mouseRelease(overlay, Qt.LeftButton)
+    return pos
+
+
+def test_overlay_state_machine_crosshair_handles_move_and_cursors(app, monkeypatch):
+    overlay = _make_overlay(monkeypatch)
+    pos = [(-50, 20)]
+    monkeypatch.setattr(screen, "get_cursor_physical_pos", lambda: pos[0])
+    assert overlay.state == "idle" and overlay.hasMouseTracking()
+    assert overlay.cursor().shape() == Qt.CrossCursor
+
+    # Idle crosshair tracking and painting.
+    overlay.mouseMoveEvent(None)
+    assert overlay.cursor_pos == QPoint(-50, 20)
+    assert not overlay.grab().isNull()
+
+    # Shortcuts do nothing in idle state.
+    spy = QSignalSpy(overlay.captured)
+    for key in (Qt.Key_Return, Qt.Key_C, Qt.Key_V):
+        QTest.keyClick(overlay, key)
+    assert not spy and overlay.state == "idle"
+
+    # Too-small drag (< 8px) returns to idle without capturing.
+    QTest.mousePress(overlay, Qt.LeftButton)
+    assert overlay.state == "dragging"
+    pos[0] = (-45, 24)
+    overlay.mouseMoveEvent(None)
+    QTest.mouseRelease(overlay, Qt.LeftButton)
+    assert overlay.state == "idle" and overlay.selection.isEmpty() and not spy
+
+    # Valid drag enters adjusting.
+    pos[0] = (-120, 20)
+    QTest.mousePress(overlay, Qt.LeftButton)
+    pos[0] = (80, 120)
+    overlay.mouseMoveEvent(None)
+    assert overlay.state == "dragging" and overlay.selection == QRect(-120, 20, 200, 100)
+    QTest.mouseRelease(overlay, Qt.LeftButton)
+    assert overlay.state == "adjusting" and overlay.selection == QRect(-120, 20, 200, 100)
+    assert not spy
+
+    # Verify hover cursors for all 8 handles, interior move, toolbar buttons, and outside.
+    centers = screen.handle_centers(overlay.selection)
+    expected_cursors = {
+        "nw": Qt.SizeFDiagCursor,
+        "se": Qt.SizeFDiagCursor,
+        "ne": Qt.SizeBDiagCursor,
+        "sw": Qt.SizeBDiagCursor,
+        "n": Qt.SizeVerCursor,
+        "s": Qt.SizeVerCursor,
+        "w": Qt.SizeHorCursor,
+        "e": Qt.SizeHorCursor,
+    }
+    for name, expected_shape in expected_cursors.items():
+        pt = centers[name]
+        pos[0] = (pt.x(), pt.y())
+        overlay.mouseMoveEvent(None)
+        assert overlay.cursor().shape() == expected_shape, name
+
+    pos[0] = (-20, 70)
+    overlay.mouseMoveEvent(None)
+    assert overlay.cursor().shape() == Qt.SizeAllCursor
+
+    bar_rect, buttons, _, _ = overlay.toolbar_layout()
+    assert not bar_rect.isEmpty() and [b.action for b in buttons] == ["translate", "copy_only", "vision", "cancel"]
+    btn_center = buttons[0].rect.center()
+    pos[0] = (btn_center.x(), btn_center.y())
+    overlay.mouseMoveEvent(None)
+    assert overlay.cursor().shape() == Qt.PointingHandCursor
+    assert not overlay.grab().isNull()
+
+    pos[0] = (-190, -30)
+    overlay.mouseMoveEvent(None)
+    assert overlay.cursor().shape() == Qt.ArrowCursor
+
+    # Drag each of the 8 handles to verify interactive resizing.
+    handle_deltas = {
+        "nw": (-10, -10),
+        "n": (0, -5),
+        "ne": (10, -5),
+        "e": (15, 0),
+        "se": (10, 10),
+        "s": (0, 10),
+        "sw": (-10, 5),
+        "w": (-5, 0),
+    }
+    for name, (dx, dy) in handle_deltas.items():
+        before = overlay.selection
+        pt = screen.handle_centers(before)[name]
+        pos[0] = (pt.x(), pt.y())
+        QTest.mousePress(overlay, Qt.LeftButton)
+        pos[0] = (pt.x() + dx, pt.y() + dy)
+        overlay.mouseMoveEvent(None)
+        QTest.mouseRelease(overlay, Qt.LeftButton)
+        assert overlay.selection == screen.adjust_selection_rect(overlay._bounds, before, name, QPoint(dx, dy))
+
+    # Drag inside selection to translate and clamp to bounds.
+    before = overlay.selection
+    inside = before.center()
+    pos[0] = (inside.x(), inside.y())
+    QTest.mousePress(overlay, Qt.LeftButton)
+    pos[0] = (inside.x() + 1000, inside.y() - 1000)
+    overlay.mouseMoveEvent(None)
+    QTest.mouseRelease(overlay, Qt.LeftButton)
+    assert overlay.selection.size() == before.size()
+    assert overlay.selection.top() == -40
+    assert overlay.selection.left() + overlay.selection.width() == 300
+    overlay.cancel()
+
+
+@pytest.mark.parametrize(
+    "trigger, expected_action",
+    [
+        ("key_return", "translate"),
+        ("key_enter", "translate"),
+        ("double_click", "translate"),
+        ("btn_translate", "translate"),
+        ("key_c", "copy_only"),
+        ("btn_copy_only", "copy_only"),
+        ("key_v", "vision"),
+        ("btn_vision", "vision"),
+    ],
+)
+def test_overlay_confirm_actions(app, monkeypatch, trigger, expected_action):
+    overlay = _make_overlay(monkeypatch)
+    pos = _drag_to_adjust(overlay, monkeypatch, (-140, 10), (160, 110))
+    spy = QSignalSpy(overlay.captured)
+
+    if trigger == "key_return":
+        QTest.keyClick(overlay, Qt.Key_Return)
+    elif trigger == "key_enter":
+        QTest.keyClick(overlay, Qt.Key_Enter)
+    elif trigger == "key_c":
+        QTest.keyClick(overlay, Qt.Key_C)
+    elif trigger == "key_v":
+        QTest.keyClick(overlay, Qt.Key_V)
+    elif trigger == "double_click":
+        center = overlay.selection.center()
+        pos[0] = (center.x(), center.y())
+        QTest.mouseDClick(overlay, Qt.LeftButton)
+    else:
+        action_name = trigger.removeprefix("btn_")
+        _, buttons, _, _ = overlay.toolbar_layout()
+        btn = next(b for b in buttons if b.action == action_name)
+        c = btn.rect.center()
+        pos[0] = (c.x(), c.y())
+        QTest.mouseClick(overlay, Qt.LeftButton)
+
+    assert len(spy) == 1
+    png, x, y, action = spy[0]
+    assert action == expected_action
+    assert (x, y) == (-140, 110)
+    cropped = QImage.fromData(png)
+    assert cropped.width() == 300 and cropped.height() == 100
+    assert overlay._image.isNull()
+
+
+@pytest.mark.parametrize("cancel_via", ["esc", "right_click", "btn_cancel"])
+def test_overlay_cancel_in_adjusting_skips_png_encoding(app, monkeypatch, cancel_via):
+    encode = Mock(side_effect=AssertionError("PNG should not be encoded on cancel"))
+    monkeypatch.setattr(screen, "image_to_png", encode)
+    overlay = _make_overlay(monkeypatch)
+    pos = _drag_to_adjust(overlay, monkeypatch, (-100, 10), (100, 110))
+    captured = QSignalSpy(overlay.captured)
+    cancelled = QSignalSpy(overlay.cancelled)
+
+    if cancel_via == "esc":
+        QTest.keyClick(overlay, Qt.Key_Escape)
+    elif cancel_via == "right_click":
+        QTest.mouseClick(overlay, Qt.RightButton)
+    else:
+        _, buttons, _, _ = overlay.toolbar_layout()
+        btn = next(b for b in buttons if b.action == "cancel")
+        c = btn.rect.center()
+        pos[0] = (c.x(), c.y())
+        QTest.mouseClick(overlay, Qt.LeftButton)
+
+    assert not captured and len(cancelled) == 1
+    assert overlay._image.isNull()
+    encode.assert_not_called()
+
+
+def test_toolbar_flips_near_bottom_and_tucks_inside_fullscreen(app, monkeypatch):
+    bounds = QRect(0, 0, 900, 560)
+    overlay = _make_overlay(monkeypatch, bounds=bounds)
+
+    # Normal center selection -> toolbar below selection.
+    _drag_to_adjust(overlay, monkeypatch, (120, 100), (620, 300))
+    bar, _, _, _ = overlay.toolbar_layout()
+    assert bar.top() > overlay.selection.bottom()
+    assert bounds.contains(bar)
+
+    # Near bottom edge -> toolbar automatically flips above selection.
+    overlay._selection = QRect(120, 360, 500, 195)
+    bar_above, _, _, _ = overlay.toolbar_layout()
+    assert bar_above.bottom() < overlay.selection.top()
+    assert bounds.contains(bar_above)
+    assert not overlay.grab().isNull()
+
+    # Fullscreen selection touching top and bottom -> toolbar tucks inside bottom edge.
+    overlay._selection = QRect(0, 0, 900, 560)
+    bar_inside, _, _, _ = overlay.toolbar_layout()
+    assert bar_inside.top() >= overlay.selection.top()
+    assert bar_inside.bottom() <= overlay.selection.bottom()
+    assert bounds.contains(bar_inside)
+
+    # Mixed-DPI multi-monitor layout uses target monitor scale and bottom edge.
+    left_scr = Mock()
+    left_scr.geometry.return_value = QRect(-1920, 0, 1920, 1080)
+    left_scr.devicePixelRatio.return_value = 1.0
+    right_scr = Mock()
+    right_scr.geometry.return_value = QRect(0, 0, 1280, 720)
+    right_scr.devicePixelRatio.return_value = 1.5
+    monkeypatch.setattr(screen.QApplication, "screens", lambda: [left_scr, right_scr])
+    multi_bounds = QRect(-1920, 0, 3840, 1080)
+    multi = _make_overlay(monkeypatch, bounds=multi_bounds)
+    multi._state = "adjusting"
+    multi._selection = QRect(-1000, 950, 500, 120)
+    left_bar, _, left_scale, _ = multi.toolbar_layout()
+    assert left_scale == 1.0 and left_bar.bottom() < multi.selection.top()
+    multi._selection = QRect(300, 200, 600, 200)
+    right_bar, _, right_scale, _ = multi.toolbar_layout()
+    assert right_scale == 1.5 and right_bar.height() > left_bar.height()
+    assert right_bar.top() > multi.selection.bottom()
+    overlay.cancel()
+    multi.cancel()
+
+
+def test_copy_only_copies_to_clipboard_notifies_and_releases_png(ctrl, app, monkeypatch):
+    recognize = Mock(return_value=result("Hello OCR world"))
+    monkeypatch.setattr(ocr_flow, "recognize_image", recognize)
+    notify = Mock()
+    monkeypatch.setattr(ctrl._tray, "notify", notify)
+    png = image_to_png(desktop()[0])
+
+    ctrl._ocr_flow._selected(png, 100, 120, "copy_only")
+    wait(app, lambda: notify.called)
+
+    assert not ctrl._popup.isVisible()
+    assert not ctrl._status_pill.isVisible()
+    ctrl._clipboard.write_text.assert_called_once_with("Hello OCR world", exclude_from_history=False)
+    ctrl._llm.stream_completion.assert_not_called()
+    assert ctrl._ocr_png_bytes is None and ctrl._active_selection is None
+    assert recognize.call_args.args[1].engine == "windows"
+    notify.assert_called_once_with(
+        controller.APP_NAME, i18n.tr("ocr_copied", count=len("Hello OCR world")), is_error=False
+    )
+
+    # Clipboard failure notifies copy_error, releases PNG, and never opens popup.
+    notify.reset_mock()
+    ctrl._clipboard.write_text.side_effect = OSError("locked")
+    ctrl._ocr_flow._selected(png, 100, 120, "copy_only")
+    wait(app, lambda: notify.called)
+    assert not ctrl._popup.isVisible() and ctrl._ocr_png_bytes is None
+    notify.assert_called_once_with(controller.APP_NAME, i18n.tr("copy_error"), is_error=True)
+
+
+def test_copy_only_failure_falls_back_to_popup_with_vision_retry(ctrl, app, monkeypatch):
+    recognize = Mock(side_effect=[OcrError("no_text"), result("recovered text", "vision")])
+    monkeypatch.setattr(ocr_flow, "recognize_image", recognize)
+    png = image_to_png(desktop()[0])
+
+    ctrl._ocr_flow._selected(png, 80, 90, "copy_only")
+    popup = ctrl._popup
+    wait(app, popup.isVisible)
+
+    ctrl._clipboard.write_text.assert_not_called()
+    assert popup._error_banner.isVisible() and popup._ocr_vision_btn.isVisible()
+    assert ctrl._ocr_png_bytes == png
+    popup._ocr_vision_btn.click()
+    wait(app, lambda: popup.isVisible() and not popup._is_streaming and popup._source_text == "recovered text")
+    assert recognize.call_args.args == (png, replace(ctrl._config.ocr, engine="vision"))
+    assert not popup._error_banner.isVisible()
+    popup.close_popup()
+    assert ctrl._ocr_png_bytes is None
+
+
+def test_vision_action_runs_vision_directly_and_respects_credentials(ctrl, app, monkeypatch):
+    recognize = Mock(return_value=result("vision direct text", "vision"))
+    monkeypatch.setattr(ocr_flow, "recognize_image", recognize)
+    png = image_to_png(desktop()[0])
+
+    # Configured engine stays windows, but "vision" action directly requests vision engine.
+    assert ctrl._config.ocr.engine == "windows"
+    ctrl._ocr_flow._selected(png, 60, 70, "vision")
+    popup = ctrl._popup
+    wait(app, lambda: popup.isVisible() and not popup._is_streaming)
+    assert recognize.call_args.args == (png, replace(ctrl._config.ocr, engine="vision"))
+    assert recognize.call_args.kwargs["api_key"] is None
+    assert ctrl._config.ocr.engine == "windows"
+    assert popup._source_text == "vision direct text"
+    assert popup._ocr_copy_btn.isVisible() and not popup._ocr_vision_btn.isVisible()
+    popup.close_popup()
+
+    # Non-loopback endpoint checks stored credential and surfaces missing_key settings button on failure.
+    remote_url = "https://api.example.test/v1"
+    ctrl._config = replace(ctrl._config, api=ApiConfig(base_url=remote_url, model="gpt-4o-mini"))
+    secrets_store.set_api_key("sk-vision-secret", remote_url)
+    recognize.reset_mock()
+    ctrl._ocr_flow._selected(png, 60, 70, "vision")
+    wait(app, lambda: popup.isVisible() and not popup._is_streaming)
+    assert recognize.call_args.kwargs["api_key"] == "sk-vision-secret"
+    assert recognize.call_args.kwargs["expected_base_url"] == remote_url
+    popup.close_popup()
+
+    secrets_store.delete_api_key(remote_url)
+    recognize_err = Mock(side_effect=OcrError("missing_key"))
+    monkeypatch.setattr(ocr_flow, "recognize_image", recognize_err)
+    ctrl._ocr_flow._selected(png, 60, 70, "vision")
+    wait(app, popup.isVisible)
+    assert recognize_err.call_args.kwargs["api_key"] is None
+    assert popup._error_banner.isVisible() and popup._error_key_btn.isVisible()
+    assert not popup._ocr_vision_btn.isVisible()
+    popup.close_popup()
