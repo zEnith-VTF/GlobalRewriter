@@ -37,6 +37,8 @@ from global_rewriter.config import ApiConfig, DEFAULT_TARGET_LANGUAGES, UiConfig
 from global_rewriter.ecdict_store import OfflineDictEntry, PackInfo
 from global_rewriter.i18n import Message, set_language
 from global_rewriter.ui import settings_dialog
+from global_rewriter.ui.settings import page_model, page_ocr
+from global_rewriter.ui.theme import set_theme
 from global_rewriter.ui.floating_icon import FloatingIconWidget
 from global_rewriter.ui.icons import paint_brand_badge
 from global_rewriter.ui.popup_window import PopupWindow
@@ -160,6 +162,7 @@ def dictionary_card(zh=False, starred=True, height=306):
 
 
 def settings(zh):
+    set_theme("dark")
     config = ApiConfig(base_url="https://api.deepseek.com/v1", model="deepseek-chat")
     ui = UiConfig("zh-CN" if zh else "en", "auto")
     # Never consult the user's installed dictionary, credentials or network.
@@ -167,23 +170,16 @@ def settings(zh):
     store.info.return_value = PackInfo("standard", 59_137, "1", 13_606_912)
     store.path.is_file.return_value = True
     with (
-        patch.object(settings_dialog, "get_api_key", return_value=(None, "keyring")),
-        patch.object(settings_dialog, "mask_api_key", return_value="••••••••"),
-        patch.object(settings_dialog.WindowsOcrEngine, "available_languages", return_value=("en-US", "zh-Hans-CN")),
+        patch.object(page_model, "get_api_key", return_value=(None, "keyring")),
+        patch.object(page_model, "mask_api_key", return_value="••••••••"),
+        patch.object(page_ocr.WindowsOcrEngine, "available_languages", return_value=("en-US", "zh-Hans-CN")),
     ):
         dialog = settings_dialog.SettingsDialog(config, ui_config=ui, offline_store=store)
     dialog._on_test_done(True, Message("tested", model=config.model, ms=182))
     hidden(dialog)
-    # Expand only the hidden preview to include the entire form and the fixed footer.
-    scroll = dialog._scroll
-    dialog.resize(dialog.width(), dialog.height() + scroll.verticalScrollBar().maximum())
-    settle()
-    assert not scroll.horizontalScrollBar().maximum() and not scroll.verticalScrollBar().maximum()
     assert dialog._version_label.text() == f"{APP_NAME} v{__version__}"
-    for control in (
-        dialog._ocr_enabled, dialog._ocr_engine, dialog._ocr_language, dialog._ocr_model, dialog._ocr_fallback,
-        dialog._version_label, dialog._update_btn, dialog._save_btn,
-    ):
+    assert not dialog._scroll.horizontalScrollBar().maximum()
+    for control in (dialog._fetch_btn, dialog._test_btn, dialog._key_toggle_btn, dialog._save_btn):
         assert control.isVisible() and control.visibleRegion().boundingRect() == control.rect()
         assert control.width() >= control.sizeHint().width()
     return dialog

@@ -277,6 +277,28 @@ def build_settings_qss(palette: ThemePalette) -> str:
     p = palette
     return build_dialog_qss(p) + f"""
     QFrame#Sidebar {{ background: {p.bg_sidebar}; border-right: 1px solid {p.border_subtle}; }}
+    QLabel#Brand {{ font: 600 14px "Segoe UI"; color: {p.text_primary}; }}
+    QLabel#Product {{ font: 600 18px "Segoe UI"; color: {p.text_primary}; }}
+    QLabel#PageTitle {{ font-size: 21px; font-weight: 600; color: {p.text_primary}; padding: 16px 22px 12px; }}
+    QLabel#CardTitle {{ font-size: 14px; font-weight: 600; color: {p.text_primary}; }}
+    QLabel#Instant {{
+        font-size: 11px; color: {p.pos_fg}; background: {p.accent_subtle}; padding: 3px 7px; border-radius: 5px;
+    }}
+    QLabel#Dirty {{ font-size: 12px; color: {p.warning}; }}
+    QLabel#Validation {{ color: {p.danger}; }}
+    QFrame#SettingsFooter {{ background: {p.bg_surface}; border-top: 1px solid {p.border_subtle}; }}
+    QPushButton#NavBtn {{
+        font-family: "Segoe UI", "Microsoft YaHei UI"; padding: 9px 5px 9px 8px; border-left: 3px solid transparent;
+    }}
+    QPushButton#NavBtn:checked {{ border-left-color: {p.accent}; }}
+    QPushButton#Shortcut {{ padding: 5px 6px; background: {p.bg_input}; }}
+    QPushButton#Shortcut:pressed {{ color: {p.pos_fg}; background: {p.accent_subtle}; }}
+    QPushButton#GhostBtn {{ color: {p.pos_fg}; padding: 4px 8px; }}
+    QPushButton#PrimaryBtn {{ padding: 6px 20px; }}
+    QLineEdit, QComboBox, QPlainTextEdit {{ min-height: 20px; padding: 4px 9px; }}
+    QComboBox {{ padding-right: 28px; }}
+    QComboBox QLineEdit {{ padding: 0; border: none; }}
+    QLineEdit:disabled, QComboBox:disabled {{ background: {p.bg_base}; border-color: {p.border_subtle}; }}
     QComboBox::down-arrow {{ image: none; border: none; }}
     QLabel#HttpWarning {{
         color: {p.warning}; background: {p.warning_bg}; border: 1px solid {p.warning_border};

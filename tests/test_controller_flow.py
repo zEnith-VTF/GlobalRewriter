@@ -564,7 +564,7 @@ def test_pronunciation_follows_settings_save_and_reload(qapp, tmp_path: Path, mo
     monkeypatch.setattr("global_rewriter.controller.play_word_pronunciation_async", play)
     monkeypatch.setattr("global_rewriter.controller.is_autostart_enabled", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: (None, "none"))
-    monkeypatch.setattr("global_rewriter.ui.settings_dialog.get_api_key", lambda url: (None, "none"))
+    monkeypatch.setattr("global_rewriter.ui.settings.page_model.get_api_key", lambda url: (None, "none"))
     monkeypatch.setattr("global_rewriter.controller.TrayManager.notify", MagicMock())
 
     initial_states = []

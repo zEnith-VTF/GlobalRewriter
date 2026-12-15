@@ -208,7 +208,8 @@ def test_provider_switches_refresh_status_and_clear_only_current(app, monkeypatc
     assert not dialog._key_edit.text() and "cccc" in dialog._key_status_label.text()
     assert dialog._effective_api_key_for_probe() == "cccc-two-dddd"
     dialog._on_clear_key()
-    assert store.get_api_key(DEEPSEEK)[0] is None
+    assert dialog._effective_api_key_for_probe() is None
+    assert store.get_api_key(DEEPSEEK)[0] == "cccc-two-dddd"
     dialog._base_url_edit.setText(OPENAI)
     assert "aaaa" in dialog._key_status_label.text()
     dialog._base_url_edit.setText("https://custom.test/v1")
@@ -217,6 +218,7 @@ def test_provider_switches_refresh_status_and_clear_only_current(app, monkeypatc
     dialog._on_save()
     assert dialog.result() == QDialog.Accepted
     assert store.get_api_key("https://custom.test/other")[0] == "custom-example"
+    assert store.get_api_key(DEEPSEEK)[0] == "cccc-two-dddd"
     assert store.get_api_key(OPENAI)[0] == "aaaa-one-bbbb"
     monkeypatch.setenv(store.ENV_VAR_NAME, "override-example")
     env = settings_dialog.SettingsDialog(config.ApiConfig())

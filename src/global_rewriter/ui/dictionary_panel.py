@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QProgressBar, QPushButton, QVBoxLayout, QWidget,
 )
 
 from global_rewriter import APP_NAME
@@ -15,9 +15,10 @@ from global_rewriter.config import DictionaryConfig
 from global_rewriter.ecdict_store import ECDictStore, PackError
 from global_rewriter.i18n import Message, render, tr
 from global_rewriter.ui.dialogs import ask_confirm
+from global_rewriter.ui.theme import current_palette, theme_events
 
 
-class DictionaryPanel(QWidget):
+class OfflineDictionarySection(QWidget):
     busy_changed = pyqtSignal(bool)
     _progress = pyqtSignal(int, int)
     _finished = pyqtSignal(str)
@@ -40,7 +41,10 @@ class DictionaryPanel(QWidget):
         self.download = QPushButton(self)
         self.import_file = QPushButton(self)
         self.remove = QPushButton(self)
+        self.remove.setObjectName("DangerBtn")
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         layout.setContentsMargins(0, 0, 0, 0)
         header = QHBoxLayout()
         header.addWidget(self.enabled)
@@ -49,14 +53,29 @@ class DictionaryPanel(QWidget):
         tools = QHBoxLayout()
         tools.addWidget(tier, 1)
         for button in (self.download, self.import_file, self.remove):
+            button.setAutoDefault(False)
             button.setCursor(Qt.PointingHandCursor)
             tools.addWidget(button)
         layout.addLayout(tools)
+        self.progress = QProgressBar(self)
+        self.progress.setFixedHeight(5)
+        self.progress.setTextVisible(False)
+        self.progress.hide()
+        layout.addWidget(self.progress)
         self.import_file.clicked.connect(self._choose_file)
         self.remove.clicked.connect(self._remove)
         self._progress.connect(self._on_progress)
         self._finished.connect(self._on_finished)
+        self._apply_theme()
+        theme_events.changed.connect(self._apply_theme)
         self.retranslate()
+
+    def _apply_theme(self):
+        palette = current_palette()
+        self.progress.setStyleSheet(
+            f"QProgressBar {{background: {palette.bg_pressed}; border: none; border-radius: 2px;}}"
+            f"QProgressBar::chunk {{background: {palette.accent}; border-radius: 2px;}}"
+        )
 
     @property
     def busy(self) -> bool:
@@ -109,6 +128,8 @@ class DictionaryPanel(QWidget):
         cancel = self._cancel = threading.Event()
         tier = self.tier.currentData()
         self._message = Message("dict_progress", size=0)
+        self.progress.setRange(0, 0)
+        self.progress.show()
         self.tier.setEnabled(False)
         self.import_file.setEnabled(False)
         self.busy_changed.emit(True)
@@ -132,6 +153,9 @@ class DictionaryPanel(QWidget):
         threading.Thread(target=worker, name="GlobalRewriter-Dictionary", daemon=True).start()
 
     def _on_progress(self, done: int, total: int) -> None:
+        self.progress.setRange(0, 100 if total else 0)
+        if total:
+            self.progress.setValue(min(100, done * 100 // total))
         if total and done >= total:
             self._message = Message("dict_check")
         elif total:
@@ -142,8 +166,12 @@ class DictionaryPanel(QWidget):
 
     def _on_finished(self, error: str) -> None:
         self._cancel = None
+        self.progress.hide()
         self._message = Message(error) if error else ""
         self.tier.setEnabled(True)
         self.import_file.setEnabled(True)
         self.retranslate()
         self.busy_changed.emit(False)
+
+
+DictionaryPanel = OfflineDictionarySection
