@@ -46,6 +46,7 @@ from global_rewriter.ui.status_pill import StatusPillWidget
 from global_rewriter.ui.theme import set_theme
 from global_rewriter.ui.tray import ApiKeyDialog, TrayManager, ask_plaintext_action
 from global_rewriter.ui.update_dialog import UpdateDialog
+from global_rewriter.ui.welcome_dialog import WelcomeDialog
 from global_rewriter.update_checker import UpdateCheckError, UpdateInfo, check_for_updates
 from global_rewriter.win32_input import (
     InputHookService, SelectionGestureEvent, get_cursor_physical_pos, is_ime_composing,
@@ -89,6 +90,7 @@ class AppController(QObject):
         start_hooks: bool = True,
         measure_footprint: bool = False,
         show_tray: bool = True,
+        show_welcome: bool | None = None,
     ) -> None:
         super().__init__()
         self._config_path = config_path or get_config_path()
@@ -112,6 +114,11 @@ class AppController(QObject):
         self._diagnostic_mode = measure_footprint
         self._paused = measure_footprint
         self._settings_dialog: SettingsDialog | None = None
+        self._welcome_dialog: WelcomeDialog | None = None
+        self._welcome_pending = (
+            not measure_footprint and show_tray and not self._state.onboarding_completed
+            and (show_welcome is True or (show_welcome is None and start_hooks))
+        )
         self._update_dialog: UpdateDialog | None = None
         self._update_stop: threading.Event | None = None
         self._update_from_settings = False
@@ -211,7 +218,7 @@ class AppController(QObject):
             self._tray.notify(f"{APP_NAME} — {tr('hotkey_conflict')}", msg, is_error=True)
         elif startup_warnings:
             self._tray.notify(APP_NAME, startup_warnings[0], is_error=True)
-        elif not is_loopback_url(self._config.api.base_url):
+        elif not self._welcome_pending and not is_loopback_url(self._config.api.base_url):
             api_key, _ = get_api_key(self._config.api.base_url)
             if not api_key:
                 self._tray.notify(
@@ -220,6 +227,28 @@ class AppController(QObject):
                     is_error=False,
                 )
         self._review_plaintext()
+        if self._welcome_pending:
+            QTimer.singleShot(0, self._show_welcome_if_needed)
+
+    def _show_welcome_if_needed(self) -> None:
+        if not self._welcome_pending or self._state.onboarding_completed:
+            return
+        self._welcome_pending = False
+        dialog = self._welcome_dialog = WelcomeDialog(
+            hotkeys=self._config.hotkeys, ocr_enabled=self._config.ocr.enabled,
+        )
+        dialog.dismissed.connect(self._welcome_dismissed)
+        dialog.configure_requested.connect(self._on_open_settings)
+        dialog.show()
+
+    def _welcome_dismissed(self) -> None:
+        dialog, self._welcome_dialog = self._welcome_dialog, None
+        if dialog is None:
+            return
+        dialog.deleteLater()
+        self._state.onboarding_completed = True
+        if not save_state(self._state, self._state_path):
+            self._tray.notify(APP_NAME, tr("settings_save_error"), is_error=True)
 
     def _migrate_configured_key(self) -> None:
         """Never let a retry follow a provider change, even after a restart."""
@@ -799,6 +828,9 @@ class AppController(QObject):
 
     def shutdown(self) -> None:
         """Cleanly release all hooks, COM workers, sockets, and UI handles."""
+        self._welcome_pending = False
+        if self._welcome_dialog is not None:
+            self._welcome_dialog.reject()
         if self._update_stop is not None:
             self._update_stop.set()
             self._update_stop = None

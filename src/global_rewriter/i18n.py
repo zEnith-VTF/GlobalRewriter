@@ -38,6 +38,38 @@ _COPY = {
     "mode": ("写作快捷键模式", "Writing shortcut mode"),
     "quick_menu": ("快捷翻译与润色窗", "Quick translation and rewriting"),
     "trigger_menu": ("划词触发", "Selection triggers"),
+    "welcome_title": ("欢迎使用 {app}", "Welcome to {app}"),
+    "welcome_tray": (
+        "已在系统托盘就绪。若未看到图标，点击任务栏右下角的 ^ 展开托盘。",
+        "Ready in your system tray. If the icon is hidden, click ^ at the right end of the taskbar.",
+    ),
+    "welcome_selection": ("划词翻译与查词", "Translate a selection"),
+    "welcome_selection_hint": (
+        "任意应用划词后点击悬浮图标。\n浏览器中双击英文单词即可查词。",
+        "Select text and click the floating icon, or double-click an English word in your browser.",
+    ),
+    "welcome_quick": ("托盘快捷输入", "Quick input"),
+    "welcome_quick_hint": (
+        "左键单击托盘图标打开快捷窗。\n输入或粘贴文字即可翻译、润色。",
+        "Left-click the tray icon to type or paste text for translation or rewriting.",
+    ),
+    "welcome_ocr": ("截屏文字识别", "Screenshot OCR"),
+    "welcome_ocr_hint": (
+        "按 {shortcut} 后框选文字。\n微调选区，按回车识别翻译。",
+        "Press {shortcut}, select and adjust an area, then press Enter to translate.",
+    ),
+    "welcome_ocr_menu": (
+        "从托盘菜单选择截屏识别，框选并微调后按回车翻译。",
+        "Choose Screenshot OCR in the tray. Adjust the area and press Enter to translate.",
+    ),
+    "welcome_ocr_off": ("可在设置的“截屏识别”页启用。", "Enable Screenshot OCR in Settings."),
+    "welcome_write": ("快捷键原地改写", "Rewrite in place"),
+    "welcome_write_hint": (
+        "用 {modes} 改写或润色。\n按 {undo} 撤销替换。",
+        "Use {modes} to rewrite or polish. Undo with {undo}.",
+    ),
+    "welcome_try": ("先随便试试", "Try it first"),
+    "welcome_configure": ("前往配置模型与词库", "Set up model and dictionary"),
     "mode_idiomatic": ("地道英文", "Natural English"),
     "mode_formal": ("正式英文", "Formal English"),
     "mode_polish": ("润色英文", "Polish English"),
