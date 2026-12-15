@@ -96,8 +96,10 @@ def _run_qt(smoke: bool, measure: bool, log_path) -> int:
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
 
     from global_rewriter.ui.icons import build_tray_icon
+    from global_rewriter.ui.theme import install_fluent_style
 
     app = QApplication(sys.argv)
+    install_fluent_style()
     base_font = QFont("Microsoft YaHei UI", 10)
     base_font.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
     base_font.setHintingPreference(QFont.PreferNoHinting)

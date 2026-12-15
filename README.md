@@ -9,9 +9,9 @@
 [![Latest release](https://img.shields.io/github/v/release/zEnith-VTF/GlobalRewriter?label=Release&color=1262D6)](https://github.com/zEnith-VTF/GlobalRewriter/releases/latest)
 [![CI](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml/badge.svg)](https://github.com/zEnith-VTF/GlobalRewriter/actions/workflows/ci.yml)
 [![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)](#start)
-[![Portable EXE 29.101 MB](https://img.shields.io/badge/Portable%20EXE-29.101%20MB-1262D6)](#footprint)
-[![Private commit 36.031 MiB](https://img.shields.io/badge/Private%20commit-36.031%20MiB-1262D6)](#footprint)
-[![649 tests](https://img.shields.io/badge/Tests-649%20passed-22863A)](#source)
+[![Portable EXE 29.180 MB](https://img.shields.io/badge/Portable%20EXE-29.180%20MB-1262D6)](#footprint)
+[![Private commit 40.293 MiB](https://img.shields.io/badge/Private%20commit-40.293%20MiB-1262D6)](#footprint)
+[![814 tests](https://img.shields.io/badge/Tests-814%20passed-22863A)](#source)
 [![License MIT](https://img.shields.io/badge/License-MIT-22863A)](LICENSE)
 
 <p align="center">
@@ -50,7 +50,7 @@ scoop bucket add zenith-vtf https://github.com/zEnith-VTF/scoop-bucket
 scoop install zenith-vtf/globalrewriter
 ```
 
-Windows OCR works without a key. To translate or rewrite text, right-click the tray icon, choose **Settings and models…** and configure one of the providers below.
+Windows OCR works without a key. On first launch, a non-modal welcome guide introduces the four entry points and current shortcuts. To translate or rewrite text, right-click the tray icon, choose **Settings…** and configure one of the providers below.
 
 **Check the provider before testing.** Windows Credential Manager stores a separate key for each official preset and each custom origin (scheme, host and port). Leaving the field blank keeps that provider's key. The old shared key can migrate only to the first configured remote provider, and only if its slot is empty. **`REWRITER_API_KEY` overrides saved keys across all remote providers.** Loopback endpoints ignore both cloud credential sources.
 
@@ -72,67 +72,74 @@ ollama pull qwen2.5:7b
 
 Start Ollama. Select **Local Ollama**, check `http://127.0.0.1:11434/v1` and choose `qwen2.5:7b`. **Leave the API key blank.** Model discovery, connection tests, translation and writing omit the authorization header and leave your cloud credential untouched. Loopback requests bypass proxies and redirects. If another local service requires a key, a manually entered key applies only to that endpoint for this session. Turn off **Use Youdao audio for pronunciation**, test and save. With a downloaded local model and Windows SAPI, you can work completely offline without hosted API fees.
 
-**First check** — Select a sentence in an editor and click the floating icon. Try **Translate**, then **Write → Diff**. Double-click an English word on a supported read-only browser page to open a card.
+**First check** — Select a sentence in an editor and click the floating icon (or left-click the tray icon to open **Quick input** directly). Try **Translate**, then **Write → Diff**. Double-click an English word on a supported read-only browser page to open a dictionary card.
 
 <a id="ocr"></a>
-## Screenshot OCR in v1.3.0
+## Two-stage Screenshot OCR
 
-Press **Ctrl+Alt+Q** or choose **Screenshot OCR** in the tray. Drag across text in an image, scanned PDF or game. You can span monitors with different display scales. Press **Esc** or right-click to cancel the selection.
-
-Windows 11's built-in `Windows.Media.Ocr` reads the crop offline without an API key. The app keeps the image in memory, saves no screenshot file and removes extra spaces between Chinese characters. **Translation or lookup starts immediately.** The recognized text may go to your configured model even when the image stays local.
-
-- **A single English word** opens a dictionary card on an installed ECDICT hit. Star it, then use **Export vocabulary** in the tray to create an Anki TSV.
-- **A sentence** opens in **Translate**. Choose **Write** to revise it or **Copy OCR** to copy the original. Screenshots are read-only.
-- **Languages** depend on installed Windows OCR packs. Chinese editions of Windows 11 typically include Chinese and English. Add Japanese, Korean or another OCR pack in Windows language settings, then select the language in the app.
-- **Vision OCR** lets you retry a poor result with a vision-capable model at your configured endpoint, including local Ollama. If Windows OCR fails, choose **Retry with Vision**. Keep the Windows engine selected and automatic fallback off for manual retries only.
-- **Games** should run in borderless windowed or windowed mode. Exclusive fullscreen DirectX can produce a black capture. The app uses ordinary user-mode desktop capture without process injection.
-
-### Check for updates
-
-Select **Check for updates** in the tray or at the bottom of Settings. The checker makes one credential-free request per check and never polls in the background. If an update is available, open the official GitHub release page or copy `scoop update globalrewriter` to run yourself. The app never downloads or installs an update.
+Press **Ctrl+Alt+Q** or choose **Screenshot OCR** in the tray. Full-screen 1px crosshairs track your cursor across monitors with different DPI scales. Drag to select text in an image, scanned PDF or game, then fine-tune the capture frame with **8 corner/edge handles** or drag inside the box to reposition it. Press **Esc** or right-click anywhere to cancel with zero image encoding.
 
 <p align="center">
-  <img src="docs/images/preview_settings.png" alt="Settings with Windows OCR, optional vision fallback, ECDICT and Check for updates" width="700" />
+  <img src="docs/images/preview_screenshot_ocr.png" alt="Two-stage Screenshot OCR overlay with 8 resize handles, size badge and 4-button floating action bar" width="760" />
 </p>
+
+An auto-flipping floating action bar appears below the selection (or flips above / inside when near monitor edges) with three capture paths:
+
+- **Translate (`Enter` or double-click inside selection)** — Runs the configured OCR engine (`Windows.Media.Ocr` offline by default, no API key needed), removes extra spaces between Chinese characters, and opens the result in the popup with the editable **Source** bar expanded. A single English word opens an installed ECDICT dictionary card; a sentence opens in **Translate** or can be switched to **Write**.
+- **Copy text (`C`)** — Runs offline `Windows.Media.Ocr` with **zero tokens and no popup**, copies plain text directly to the clipboard (`Win+V` history preserved), shows a tray confirmation, and frees the in-memory PNG immediately. If offline OCR fails (no text or missing language pack), it gracefully opens the popup with **Retry with Vision** while keeping the crop in memory.
+- **Vision (`V`)** — Sends the current crop directly to your configured vision-capable model (including local Ollama) and opens the recognized text in the popup.
+- **Languages & games** — Offline languages depend on installed Windows OCR packs (add packs in Windows language settings). For games, use borderless windowed or windowed mode; exclusive fullscreen DirectX can capture black frames. The app uses ordinary user-mode GDI capture without process injection.
+
+### Fluent Settings Center, Dark & Light themes and update checks
+
+Open **Settings…** from the tray or the popup header to manage **Model & API**, **Dictionary & Audio**, **Screenshot OCR**, **General & Hotkeys** (with an interactive global shortcut recorder, conflict check and process blacklist) and **About & Diagnostics**. Switch between **Dark**, **Light** and **Follow system** themes live without restarting; cancelling reverts live previews cleanly. **Check for updates** makes one credential-free GitHub request on demand with zero background polling.
+
+| Dark mode — Model & API | Light mode — General & Hotkeys |
+| --- | --- |
+| <img src="docs/images/preview_settings.png" alt="Dark mode five-section Fluent Settings Center showing Model and API" width="100%" /> | <img src="docs/images/preview_light_mode.png" alt="Light mode five-section Fluent Settings Center showing Appearance, Fluent checkboxes and global shortcuts" width="100%" /> |
 
 ## Daily use
 
-- **Translate** detects Chinese and English automatically or uses a selected target, including custom languages. Results stream into a resizable two-tab popup. Read-only selections support **Copy** and disable **Replace**.
-- **Write** starts with **Match source** to polish text in its original language. Choose **English** for the classic Chinese-to-English rewrite or English polish, **Simplified Chinese**, or another language from `[translation].target_languages`. Write remembers this choice separately from Translate. Choose Natural, Formal, Casual or Grammar only, or add a one-off instruction and press Enter. **Diff** highlights word-level edits. Copy and Replace use clean text.
-- **Dictionary** opens for single English words on supported browser pages when the target is Auto or matches the definition language. Forms such as *ran* and *running* share a cached definition and a single favorite under *run*. Star a word to save it. Existing favorites upgrade on the next change, retaining the original entries.
+- **Quick input & streamlined tray** — Single left-click the tray icon to open the scratchpad popup without reading your clipboard or foreground app; type or paste text and press `Ctrl+Enter` to look up, translate or rewrite. Right-click the tray icon for four grouped sections including a **Selection triggers** submenu styled to match the active theme.
+- **Three-zone popup** — Expand the **Source** bar to inspect or edit text inline and re-run translation or rewriting without touching your original document. Click **Pin** to keep the popup open across outside clicks and stray selections. On read-only, dictionary, OCR and quick-input cards, **Replace** is hidden and **Copy** becomes the primary blue action button.
+- **Translate** detects Chinese and English automatically or uses a selected target, including custom languages. Streaming updates preserve layout stability without per-chunk reflows, and only manual corner/edge drags update the saved popup size.
+- **Write** starts with **Match source** to polish text in its original language. Choose **English** for the classic Chinese-to-English rewrite or English polish, **Simplified Chinese**, or another language from `[translation].target_languages`. Write remembers this choice separately from Translate. Choose Natural, Formal, Casual or Grammar only, or add a one-off instruction and press Enter or click the run button. **Diff** highlights word-level edits. Copy and Replace use clean text.
+- **Dictionary** opens for single English words on supported browser pages when the target is Auto or matches the definition language. Forms such as *ran* and *running* share a cached definition and a single favorite under *run*, with example sentences and translations unified in a continuous quote block. Star a word to save it. Existing favorites upgrade on the next change, retaining the original entries.
 - **Export vocabulary** in the tray creates Markdown, UTF-8 CSV or [Anki TSV](https://docs.ankiweb.net/manual/importing/text-files#file-headers). In Anki 2.1.54 or later, map the first five columns to word, phonetic, part of speech, definition and example fields. The header identifies column six as tags.
 - **Offline dictionary (ECDICT)** in Settings lets you download a Standard or Full pack when published, or import a compatible `.sqlite` or `.sqlite.gz` file. Both use `%LOCALAPPDATA%\GlobalRewriter\dicts\ecdict.sqlite`. Local hits need no key. **AI Deep Dive** asks your model for examples and collocations. Misses follow the usual cache and model path. See the [pack build instructions](CONTRIBUTING.md#building-optional-ecdict-packs).
-- **Language** in the tray and **Interface language** in Settings switch immediately between English, Simplified Chinese and the system default. Chinese Windows locales select Simplified Chinese, all others select English. **Dictionary definitions** can follow the interface or stay in either language. Switching languages keeps the open result and makes no new request. Regenerate to request a new definition.
-- **Advanced (config.toml)** lets you change prompts, providers, shortcuts, selection delays and application exclusions. Use **Reload configuration** after editing. The client supports OpenAI-compatible Chat Completions, model discovery and automatic proxy refresh. Check the [configuration template](config.example.toml).
+- **Language & theme** — Switch interface language (`auto`, `zh-CN`, `en`) from the tray or Settings, and appearance (`auto`, `dark`, `light`) in Settings, with instant updates and no extra model requests. **Dictionary definitions** can follow the interface or stay pinned to either language.
+- **Advanced (config.toml)** lets you change prompts, providers, shortcuts, selection delays and application exclusions (global shortcuts and excluded process names can also be edited directly in **Settings → General & Hotkeys**). Check the [configuration template](config.example.toml).
 
 | Key | Action |
 | --- | --- |
-| `Ctrl+Alt+Q` | Select a screen region for OCR and translation |
+| `Ctrl+Alt+Q` | Open two-stage Screenshot OCR (`Enter`/double-click Translate, `C` offline Copy text, `V` Vision, `Esc`/right-click Cancel) |
 | `Ctrl+Alt+E` | Replace in place using the current tray mode |
 | `Ctrl+Alt+F` / `Ctrl+Alt+G` | Formal English / Polish English |
 | `Ctrl+Alt+Z` | Undo the last replacement in the original window |
-| `Ctrl+Enter` / `Esc` | Replace an editable selection from the popup / Close |
+| `Ctrl+Enter` / `Esc` | Replace an editable selection (or submit source edit) / Close popup |
 
-Rewrite hotkeys default to English independently of the Write tab. In `config.toml`, set `output_language = "same"` under `[hotkeys]` to polish in the original language, or use a target such as `"ja"`. Reload configuration from the tray. Set it back to `"en"` to use the original English prompts.
+Rewrite hotkeys default to English independently of the Write tab. Change the output language in **Settings → General & Hotkeys**, or set `output_language = "same"` under `[hotkeys]` in `config.toml` to polish in the original language.
 
 ```toml
 [ui]
 ui_language = "auto"
 dictionary_language = "auto"
+theme = "auto"
 
 [api]
 online_pronunciation = true
 ```
 
-Both language fields accept `auto`, `zh-CN` or `en`. Edit existing sections in place.
+Both language fields accept `auto`, `zh-CN` or `en`; `theme` accepts `auto`, `dark` or `light`. Edit existing sections in place.
 
 <a id="privacy"></a>
 ## Privacy and data flow
 
 | Trigger | Data and destination |
 | --- | --- |
-| Screenshot OCR | A full desktop frame stays in memory during selection. The crop is kept for recognition and retry until dismissal or cancellation. Windows OCR runs locally. Recognized text follows the translation and dictionary rules below. **Copy OCR** uses the normal clipboard. |
-| Vision OCR | A manual retry sends the crop and transcription instructions to your configured model, which may be remote. Selecting the vision engine sends every crop. Opting into automatic fallback sends the crop if Windows OCR fails. |
+| Screenshot OCR | A full desktop frame stays in memory during two-stage selection; cancelling skips PNG encoding and releases the frame immediately. **Copy text (`C`)** runs offline `Windows.Media.Ocr` with zero network/token calls, writes to the normal clipboard, and frees the PNG right away. **Translate (`Enter`)** follows the translation and dictionary rules below. |
+| Vision OCR | Choosing **Vision (`V`)** or **Retry with Vision** sends the crop and transcription instructions once to your configured model, which may be remote. Selecting the vision engine sends every crop. Opting into automatic fallback sends the crop if Windows OCR fails. |
+| Windows appearance (`theme = "auto"`) | Read-only check of `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`. Local only; no writes and no network requests. |
 | Check for updates | One GET to `https://api.github.com/repos/zEnith-VTF/GlobalRewriter/releases/latest` on demand. The request includes the app version and sends no credentials, screenshots or text. No startup checks or background polling. |
 | Select text | Windows UI Automation reads the selection locally. A clipboard fallback attempts to restore previous formats and exclude temporary writes from history. Explicit **Copy** uses the normal clipboard. |
 | Translate, write, use a rewrite shortcut or double-click for a dictionary lookup | On a cache miss or regeneration, the selected text and prompt go only to your configured LLM `base_url` or local Ollama. Browser double-click can start this automatically. Disable it in the tray if needed. Consider any configured proxy, redirects and downstream provider policies. |
@@ -197,17 +204,17 @@ The table summarizes the linked project documentation. **—** means the exact w
 
 PyQt5 builds the interface, httpx streams model responses, keyring accesses Windows Credential Manager, and comtypes and pywin32 connect to Windows. Seven locked WinRT packages expose native OCR and in-memory image decoding. The client uses Win32 input hooks, UI Automation and per-monitor DPI awareness. The EXE includes no embedded browser, Pillow or ONNX Runtime.
 
-One local **v1.3.0** build on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
+One local **v1.4.0** build on Windows 11 x64 `10.0.26300.0`, 24 logical processors, Python 3.11.0, PyInstaller 6.22.3 and PowerShell 7.6.11 produced these results. Published artifacts and other machines may differ.
 
 | Metric | Observed result |
 | --- | --- |
-| Single-file EXE | 29,100,574 bytes = 27.752 MiB = 29.101 MB, rounded |
-| [Private working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 33,869,824 bytes (32.301 MiB) |
-| [Private commit](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 37,781,504 bytes (36.031 MiB) |
-| [Working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64), summed | 79,937,536 bytes (76.234 MiB) |
-| Idle CPU, machine-normalized | 0.008134% observed over 8.0039 s after 18 s of settling |
+| Single-file EXE | 29,179,575 bytes = 27.828 MiB = 29.180 MB, rounded |
+| [Private working set](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex2) | 37,679,104 bytes (35.934 MiB) |
+| [Private commit](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.privatememorysize64) | 42,250,240 bytes (40.293 MiB) |
+| [Working sets](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.workingset64), summed | 82,046,976 bytes (78.246 MiB) |
+| Idle CPU, machine-normalized | 0% observed over 8.0019 s after 18 s of settling |
 
-The [measurement script](scripts/measure_footprint.ps1) uses an isolated profile under `build/footprint/`. The tray and hooks load with input processing paused, shortcuts unregistered and credential and startup-setting checks skipped. No translations run. The Qt event loop quits normally after 30 seconds. Both the one-file launcher and GUI child are included. The private working set counts only resident private pages. `PrivateMemorySize64` counts private committed bytes, including memory that may be paged out. `WorkingSet64` counts resident pages and may double-count shared pages when summed. Memory is a snapshot at the end of the sample. CPU is the sum of CPU-time deltas divided by elapsed time and logical processor count, multiplied by 100. The two processes used 0.015625 CPU seconds in this sample. Other runs can differ.
+The [measurement script](scripts/measure_footprint.ps1) uses an isolated profile under `build/footprint/`. The tray and hooks load with input processing paused, shortcuts unregistered and credential and startup-setting checks skipped. No translations run. The Qt event loop quits normally after 30 seconds. Both the one-file launcher and GUI child are included. The private working set counts only resident private pages. `PrivateMemorySize64` counts private committed bytes, including memory that may be paged out. `WorkingSet64` counts resident pages and may double-count shared pages when summed. Memory is a snapshot at the end of the sample. CPU is the sum of CPU-time deltas divided by elapsed time and logical processor count, multiplied by 100. The two processes used 0.0 CPU seconds in this sample. Other runs can differ.
 
 The optional packs use [MIT-licensed ECDICT data](https://github.com/skywind3000/ECDICT/tree/39cfb9672c0906b63569e0453c2e6abfb9ab182a) and ship separately. These measurements are for `ecdict-v1`. The EXE size and idle sample above exclude dictionary data.
 
@@ -230,7 +237,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m global_rewriter
 ```
 
-If the app is running from the output directory, exit it before rebuilding. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. Version 1.3.0 passed **649 tests** including Windows integration tests.
+If the app is running from the output directory, exit it before rebuilding. From the project root in PowerShell 7.2+, run the test suite, build the EXE and measure it on a quiet desktop. Version 1.4.0 passed **814 tests** including Windows integration tests.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-dev.lock --only-binary=:all:

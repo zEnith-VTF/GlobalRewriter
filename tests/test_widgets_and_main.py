@@ -179,7 +179,7 @@ def test_menu_sync_is_silent_and_preserves_optional_toggle(manager):
     manager.sync_toggles("polish", False, True, True, False)
     assert manager._mode_actions["polish"].isChecked()
     assert not manager._floating_action.isChecked()
-    assert manager._alt_only_action.isChecked() and manager._autostart_action.isChecked()
+    assert manager._alt_only_action.isChecked() and manager.autostart_enabled
     manager.sync_toggles("unknown", True, False, False)
     assert not manager._dbl_translate_action.isChecked()
     change.assert_not_called()
@@ -198,7 +198,7 @@ def test_export_count_and_notifications(manager):
     manager._export_vocab_action.trigger()
     export.assert_called_once_with()
     manager.set_vocab_count(0)
-    assert manager._export_vocab_action.text() == tr("export")
+    assert manager._export_vocab_action.text() == tr("export_count", count=0)
     manager.notify("Example", "Complete")
     manager.notify("Example", "Failed", is_error=True)
     assert manager._tray.showMessage.call_args_list == [
@@ -210,9 +210,9 @@ def test_export_count_and_notifications(manager):
 @pytest.mark.parametrize("source", ["env", "keyring"])
 def test_key_dialog_masks_and_reports_storage_errors(app, monkeypatch, source):
     monkeypatch.setattr(tray, "get_api_key", lambda url: ("example-value", source))
-    monkeypatch.setattr(tray, "apply_win11_dark_rounded", Mock())
+    monkeypatch.setattr("global_rewriter.ui.dialogs.apply_win11_window_style", Mock())
     messages = Mock()
-    monkeypatch.setattr(tray, "QMessageBox", messages)
+    monkeypatch.setattr(tray, "show_notice", messages)
     save, clear = Mock(side_effect=OSError), Mock(side_effect=OSError)
     monkeypatch.setattr(tray, "set_api_key", save)
     monkeypatch.setattr(tray, "delete_api_key", clear)
@@ -222,13 +222,16 @@ def test_key_dialog_masks_and_reports_storage_errors(app, monkeypatch, source):
     dialog._toggle_btn.click()
     assert dialog._input.echoMode() == QLineEdit.Normal
     dialog._on_save()
-    messages.warning.assert_called_once()
+    messages.assert_called_once_with(dialog, tray.APP_NAME, tr("key_required"), kind="warning")
     save.assert_not_called()
     dialog._input.setText(" example ")
     dialog._on_save()
     save.assert_called_once_with("example", dialog._base_url)
     dialog._on_clear()
-    assert messages.critical.call_count == 2
+    assert messages.call_args_list[1:] == [
+        call(dialog, tray.APP_NAME, tr("key_save_error"), kind="error"),
+        call(dialog, tray.APP_NAME, tr("key_clear_error"), kind="error"),
+    ]
     assert dialog.result() != QDialog.Accepted
     save.side_effect = clear.side_effect = None
     if source == "env":

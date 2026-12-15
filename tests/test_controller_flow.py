@@ -447,7 +447,9 @@ def test_format_output_html_escaping_and_hierarchy() -> None:
     )
     assert "font-size: 20px" in dict_html
     assert "font-size: 17px" in dict_html
-    assert "#6EA1FF" in dict_html
+    from global_rewriter.ui.theme import current_palette
+
+    assert current_palette().pos_fg in dict_html
     assert "全部的；整个的" in dict_html
     assert "She spent the entire day reading." in dict_html
 
@@ -533,13 +535,38 @@ def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeyp
         ctrl2.shutdown()
 
 
+def test_theme_follows_startup_and_reload(qapp, tmp_path: Path, monkeypatch) -> None:
+    from global_rewriter.config import update_ui_settings_in_config
+    from global_rewriter.ui.theme import current_palette, set_theme, theme_events
+
+    path = tmp_path / "config.toml"
+    previous = theme_events.preference
+    update_ui_settings_in_config(config_path=path, theme="light")
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: (None, "none"))
+    ctrl = AppController(
+        config_path=path, state_path=tmp_path / "state.json", start_hooks=False, show_tray=False,
+        llm_client=MagicMock(), clipboard=MagicMock(), uia_worker=MagicMock(),
+    )
+    try:
+        assert current_palette().name == ctrl._config.ui.theme == "light"
+        assert current_palette().bg_elevated in ctrl._tray._menu.styleSheet()
+        update_ui_settings_in_config(config_path=path, theme="dark")
+        ctrl._tray.reload_config_requested.emit()
+        assert current_palette().name == ctrl._config.ui.theme == "dark"
+        assert current_palette().bg_elevated in ctrl._tray._menu.styleSheet()
+        ctrl._llm.update_config.assert_not_called()
+    finally:
+        ctrl.shutdown()
+        set_theme(previous)
+
+
 def test_pronunciation_follows_settings_save_and_reload(qapp, tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "config.toml"
     play = MagicMock()
     monkeypatch.setattr("global_rewriter.controller.play_word_pronunciation_async", play)
     monkeypatch.setattr("global_rewriter.controller.is_autostart_enabled", lambda: False)
     monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: (None, "none"))
-    monkeypatch.setattr("global_rewriter.ui.settings_dialog.get_api_key", lambda url: (None, "none"))
+    monkeypatch.setattr("global_rewriter.ui.settings.page_model.get_api_key", lambda url: (None, "none"))
     monkeypatch.setattr("global_rewriter.controller.TrayManager.notify", MagicMock())
 
     initial_states = []

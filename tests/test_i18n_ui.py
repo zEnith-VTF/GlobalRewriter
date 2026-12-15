@@ -14,7 +14,8 @@ from PyQt5.QtWidgets import (
 from global_rewriter import controller, i18n
 from global_rewriter.config import ApiConfig, load_config, update_ui_settings_in_config
 from global_rewriter.controller import AppController, SelectionContext
-from global_rewriter.ui import settings_dialog, tray
+from global_rewriter.ui import dialogs, dictionary_panel, tray
+from global_rewriter.ui.settings import page_model, page_ocr
 from global_rewriter.ui.settings_dialog import SettingsDialog
 
 
@@ -28,7 +29,7 @@ def isolate(app, monkeypatch):
     previous = i18n.language_events.preference
     monkeypatch.setattr(controller, "is_autostart_enabled", lambda: False)
     monkeypatch.setattr(controller.TrayManager, "notify", MagicMock())
-    for module in (controller, settings_dialog, tray):
+    for module in (controller, page_model, tray):
         monkeypatch.setattr(module, "get_api_key", lambda url: (None, "none"))
     i18n.set_language("zh-CN")
     yield
@@ -191,7 +192,7 @@ def test_tray_switch_preserves_completed_popup_and_open_dialogs(ctrl, app):
             assert not settings._online_pronunciation.isChecked()
             ctrl._llm.stream_completion.assert_not_called()
             ctrl._llm.complete_once.assert_not_called()
-        assert menu._pause_action.text() == "Resume"
+        assert menu._pause_action.text() == "Resume selection"
         assert menu._mode_actions["formal"].text() == "Formal English"
         assert "Paused" in menu._tray.toolTip()
         assert popup._status_label.text() == "Read-only"
@@ -259,7 +260,7 @@ def test_stream_switch_and_cache_are_bound_to_request_language(ctrl, app):
         assert popup._current_output == "apple" and popup._is_streaming
         assert popup._is_word_lookup and popup._is_favorite
         assert popup._star_btn.toolTip() == "Remove from vocabulary"
-        assert popup._direction_badge.text() == "EN → ZH"
+        assert popup._context_badge.text() == "EN → ZH"
         assert ctrl._llm.stream_completion.call_count == 1
     finally:
         release.set()
@@ -269,7 +270,7 @@ def test_stream_switch_and_cache_are_bound_to_request_language(ctrl, app):
     lookup()
     wait_until(app, lambda: not popup._is_streaming)
     assert "A fruit" in ctrl._dict_store.get_cached("apple", "en")
-    assert popup._direction_badge.text() == "EN → EN"
+    assert popup._context_badge.text() == "EN → EN"
     assert "e.g. Eat an apple." in popup._output_view.toPlainText()
     settle(app)
     check_widths(popup)
@@ -338,7 +339,7 @@ def test_write_toolbar_fits_default_width_with_all_languages(app, language):
                 assert popup.width() <= 430 and popup.minimumWidth() <= 430
                 assert popup.height() <= 320
         popup.set_active_tab("translate")
-        assert not combo.isVisible() and not popup._write_hint_badge.isVisible()
+        assert not combo.isVisible() and popup._context_badge.isVisible()
     finally:
         popup.close()
 
@@ -352,15 +353,15 @@ def test_write_language_switch_translates_labels_without_resending(ctrl, app):
     assert combo.currentText() == "同语言润色"
     i18n.set_language("en")
     settle(app)
-    assert combo.currentText() == "Match source" and popup._write_hint_badge.text() == i18n.tr("write_same")
+    assert combo.currentText() == "Match source" and popup._context_badge.text() == i18n.tr("write_same")
     assert popup.current_write_language == "same"
     ctrl._llm.stream_completion.assert_called_once()
     combo.setCurrentIndex(combo.findData("zh-CN"))
     wait_until(app, lambda: not popup._is_streaming)
-    assert combo.currentText() == "Simplified Chinese" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    assert combo.currentText() == "Simplified Chinese" and popup._context_badge.text() == i18n.tr("write_target")
     i18n.set_language("zh-CN")
     settle(app)
-    assert combo.currentText() == "简体中文" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    assert combo.currentText() == "简体中文" and popup._context_badge.text() == i18n.tr("write_target")
     assert popup._current_output == "Edited." and ctrl._llm.stream_completion.call_count == 2
     assert popup.current_target_language == "auto" and popup.current_write_language == "zh-CN"
     check_widths(popup)
@@ -442,17 +443,17 @@ def test_ollama_preset_does_not_reuse_or_overwrite_cloud_key(ctrl, app, monkeypa
     removed = MagicMock()
     models = MagicMock(return_value=["qwen2.5:7b"])
     ping = MagicMock(return_value=(True, "OK"))
-    monkeypatch.setattr(settings_dialog, "get_api_key", cloud)
+    monkeypatch.setattr(page_model, "get_api_key", cloud)
     monkeypatch.setattr(controller, "get_api_key", cloud)
-    monkeypatch.setattr(settings_dialog, "set_api_key", stored)
-    monkeypatch.setattr(settings_dialog, "delete_api_key", removed)
-    monkeypatch.setattr(settings_dialog.LLMClient, "list_models", models)
-    monkeypatch.setattr(settings_dialog.LLMClient, "test_connection", ping)
+    monkeypatch.setattr(page_model, "set_api_key", stored)
+    monkeypatch.setattr(page_model, "delete_api_key", removed)
+    monkeypatch.setattr(page_model.LLMClient, "list_models", models)
+    monkeypatch.setattr(page_model.LLMClient, "test_connection", ping)
 
     def choose(dialog):
         dialog._key_edit.setText("unsaved-fixture")
         dialog._preset_combo.setCurrentIndex(next(
-            i for i, p in enumerate(settings_dialog.PROVIDER_PRESETS) if p.name == "ollama"
+            i for i, p in enumerate(page_model.PROVIDER_PRESETS) if p.name == "ollama"
         ))
         assert not dialog._key_edit.text()
         cloud.reset_mock()
@@ -487,8 +488,8 @@ def test_local_startup_and_explicit_key_stay_local(tmp_path, app, monkeypatch):
     cloud = MagicMock(return_value=("cloud-fixture", "env"))
     store = MagicMock()
     monkeypatch.setattr(controller, "get_api_key", cloud)
-    monkeypatch.setattr(settings_dialog, "get_api_key", cloud)
-    monkeypatch.setattr(settings_dialog, "set_api_key", store)
+    monkeypatch.setattr(page_model, "get_api_key", cloud)
+    monkeypatch.setattr(page_model, "set_api_key", store)
     ctrl = AppController(config_path=path, state_path=tmp_path / "state.json",
                          uia_worker=MagicMock(), clipboard=MagicMock(), start_hooks=False)
 
@@ -522,14 +523,15 @@ def test_plaintext_dialog_default_and_button_widths(app, monkeypatch, language, 
         box.setAttribute(Qt.WA_DontShowOnScreen)
         box.show()
         settle(app)
-        assert box.defaultButton().text() == i18n.tr("plaintext_keep")
-        assert len(box.buttons()) == (3 if can_move else 2)
-        assert ("example.test" in box.informativeText()) == can_move
-        assert "private" not in box.informativeText()
+        assert box.buttons["keep"].isDefault()
+        assert box.buttons["keep"].text() == i18n.tr("plaintext_keep")
+        assert len(box.buttons) == (3 if can_move else 2)
+        assert ("example.test" in box.detail.text()) == can_move
+        assert "private" not in box.detail.text()
         check_widths(box)
         box.close()
 
-    monkeypatch.setattr(tray.QMessageBox, "exec_", inspect)
+    monkeypatch.setattr(dialogs.ThemedMessageDialog, "exec_", inspect)
     assert tray.ask_plaintext_action(can_move, "https://example.test/private") == "keep"
 
 
@@ -624,14 +626,14 @@ def test_offline_disabled_or_miss_uses_normal_cache(ctrl, ecdict_packs):
 
 
 def test_pack_management_import_and_remove_is_localized_and_fits(app, ctrl, ecdict_packs, monkeypatch):
-    from PyQt5.QtWidgets import QFileDialog, QMessageBox
+    from PyQt5.QtWidgets import QFileDialog
 
-    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict)
+    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict, initial_page="dictionary")
     dialog.setAttribute(Qt.WA_DontShowOnScreen)
     dialog.show()
     panel = dialog._dictionary_panel
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(ecdict_packs / "ecdict-full.sqlite.gz"), ""))
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.Yes)
+    monkeypatch.setattr(dictionary_panel, "ask_confirm", lambda *a, **kw: True)
     try:
         panel.import_file.click()
         wait_until(app, lambda: not panel.busy)
@@ -666,7 +668,7 @@ def test_pack_download_can_cancel_without_installing(app, ctrl, monkeypatch):
         raise PackCancelled()
 
     monkeypatch.setattr(ctrl._offline_dict, "download", download)
-    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict)
+    dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict, initial_page="dictionary")
     panel = dialog._dictionary_panel
     panel.tier.setCurrentIndex(1)
     panel.download.click()
@@ -682,8 +684,10 @@ def test_pack_download_can_cancel_without_installing(app, ctrl, monkeypatch):
 
 
 def test_ocr_actions_and_settings_fit_default_windows_in_both_languages(ctrl, app, monkeypatch):
-    monkeypatch.setattr(settings_dialog.WindowsOcrEngine, "available_languages", lambda: ("en-US", "zh-Hans-CN"))
-    settings = SettingsDialog(ctrl._config.api, ocr_config=ctrl._config.ocr, ocr_shortcut="Alt+Q")
+    monkeypatch.setattr(page_ocr.WindowsOcrEngine, "available_languages", lambda: ("en-US", "zh-Hans-CN"))
+    settings = SettingsDialog(
+        ctrl._config.api, ocr_config=ctrl._config.ocr, ocr_shortcut="Alt+Q", initial_page="ocr"
+    )
     settings.show()
     popup = ctrl._popup
     try:
@@ -701,13 +705,13 @@ def test_ocr_actions_and_settings_fit_default_windows_in_both_languages(ctrl, ap
             assert settings._ocr_model.text() == "qwen2.5vl" and settings._ocr_privacy.isVisible()
             assert settings._ocr_engine.currentText() == i18n.tr("ocr_remote")
             assert settings._ocr_language.itemText(0) == i18n.tr("ocr_auto")
-            assert "Alt+Q" in settings._ocr_enabled.text()
+            assert settings._ocr_shortcut.text() == "Alt+Q" and settings._ocr_shortcut.isVisible()
             assert ctrl._tray._ocr_action.text() == i18n.tr("ocr_menu") + "\tCtrl+Alt+Q"
             assert popup._ocr_copy_btn.text() == i18n.tr("ocr_copy")
             assert popup._ocr_vision_btn.text() == i18n.tr("ocr_again")
             assert popup._ocr_copy_btn.geometry().right() < popup._ocr_vision_btn.geometry().left()
             assert settings._scroll.horizontalScrollBar().maximum() == 0
-            assert settings.height() <= 620 and settings.width() <= 700
+            assert settings.height() == 540 and settings.width() == 760
             check_widths(settings)
             for tab in ("write", "translate"):
                 popup.set_active_tab(tab)
@@ -735,7 +739,7 @@ def test_update_dialog_labels_and_status_fit_after_retranslation(ctrl, app, avai
     from global_rewriter.ui.update_dialog import UpdateDialog
     from global_rewriter.update_checker import RELEASES_PAGE_URL, UpdateInfo
 
-    settings = SettingsDialog(ctrl._config.api)
+    settings = SettingsDialog(ctrl._config.api, initial_page="about")
     settings.show()
     info = UpdateInfo(
         __version__, "1.10.0", True, RELEASES_PAGE_URL + "/tag/v1.10.0", "2026-12-10T03:00:00Z",

@@ -1,4 +1,4 @@
-"""Neutral dark draggable and resizable Translate/Write popup window."""
+"""Themed draggable and resizable Translate/Write popup window."""
 
 from __future__ import annotations
 
@@ -15,16 +15,17 @@ from global_rewriter.language import (
     target_id, target_label, write_language_id, write_language_label, write_language_options,
 )
 from global_rewriter.prompts import WRITE_TONES
+from global_rewriter.ui.theme import current_palette, install_fluent_style, theme_events
 from global_rewriter.win32_dpi import (
-    apply_win11_dark_rounded,
+    apply_win11_window_style,
     compute_clamped_physical_pos,
     get_monitor_metrics,
     set_window_physical_position,
 )
 
 from .formatter import format_popup_html
-from .layout import add_footer, add_header, add_ocr_actions, add_options, add_output
-from .styles import POPUP_DARK_STYLESHEET, WINDOW_BORDER_RGB
+from .layout import add_footer, add_header, add_options, add_output, add_source, refresh_icons
+from .styles import popup_stylesheet
 from .widgets import _DotResizeGrip
 
 user32 = ctypes.windll.user32
@@ -32,9 +33,11 @@ _RECT = wintypes.RECT
 
 
 class PopupWindow(QWidget):
-    """Neutral dark popup with segmented tabs, dot spinner, and icon buttons."""
+    """Translate and write without losing the source, selection context or saved window size."""
 
     request_generation = pyqtSignal(str, str, str, bool)  # tab, target_lang, tone, force_refresh
+    source_submitted = pyqtSignal(str)
+    pin_toggled = pyqtSignal(bool)
     replace_requested = pyqtSignal(str)
     copy_requested = pyqtSignal(str)
     copy_ocr_requested = pyqtSignal()
@@ -57,6 +60,7 @@ class PopupWindow(QWidget):
         initial_height: int = 320,
         initial_write_lang: str = "same",
     ) -> None:
+        install_fluent_style()
         super().__init__(None)
         self._active_tab = initial_tab if initial_tab in ("translate", "write") else "translate"
         self._is_editable = True
@@ -65,6 +69,10 @@ class PopupWindow(QWidget):
         self._word_hint = ""
         self._offline_card = False
         self._ocr_retry = False
+        self._ocr = self._quick_input = self._vision_available = False
+        self._source_dirty = False
+        self._preferred_size = (initial_width, initial_height)
+        self._auto_size = None
         self._diff_enabled = False
         self._is_favorite = False
         self._source_text = ""
@@ -86,7 +94,7 @@ class PopupWindow(QWidget):
         )
         self.setMinimumSize(360, 255)
         self.resize(max(360, initial_width), max(255, initial_height))
-        self.setStyleSheet(POPUP_DARK_STYLESHEET)
+        self.setStyleSheet(popup_stylesheet())
         self.setMouseTracking(True)
 
         self._build_ui(target_languages, initial_target_lang, initial_tone, initial_write_lang)
@@ -101,8 +109,27 @@ class PopupWindow(QWidget):
         self.retranslate()
         language_events.changed.connect(self.retranslate)
 
-        self.winId()
-        apply_win11_dark_rounded(int(self.winId()), border_rgb=WINDOW_BORDER_RGB)
+        theme_events.changed.connect(self._apply_theme)
+        self.size_changed.connect(self._remember_size)
+        self._style_frame()
+
+    def _style_frame(self):
+        palette = current_palette()
+        apply_win11_window_style(int(self.winId()), dark=palette.is_dark, border_rgb=palette.window_border_rgb)
+
+    def _apply_theme(self):
+        self.setStyleSheet(popup_stylesheet())
+        self._style_frame()
+        refresh_icons(self)
+        self._fit_controls()
+        if self._current_output:
+            self._render_output_view()
+        self._spinner.update()
+        self._resize_grip.update()
+
+    def _remember_size(self, width: int, height: int):
+        self._preferred_size = width, height
+        self._auto_size = None
 
     def _build_ui(
         self,
@@ -112,12 +139,12 @@ class PopupWindow(QWidget):
         initial_write_lang: str,
     ) -> None:
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(14, 12, 14, 12)
-        root_layout.setSpacing(10)
+        root_layout.setContentsMargins(12, 10, 12, 10)
+        root_layout.setSpacing(7)
 
         add_header(self, root_layout)
         add_options(self, root_layout, target_languages, initial_target_lang, initial_tone, initial_write_lang)
-        add_ocr_actions(self, root_layout)
+        add_source(self, root_layout)
         add_output(self, root_layout)
         add_footer(self, root_layout)
 
@@ -150,6 +177,13 @@ class PopupWindow(QWidget):
 
         ctrl_enter2 = QShortcut(QKeySequence("Ctrl+Enter"), self)
         ctrl_enter2.activated.connect(self._on_replace_shortcut)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.close_popup()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _populate_target_languages(
         self, languages: tuple[str, ...], selected: str
@@ -216,10 +250,30 @@ class PopupWindow(QWidget):
     def set_word_hint(self, lemma: str, surface: str) -> None:
         self._word_hint = f"{lemma} ← {surface}" if lemma.lower() != surface.lower() else ""
 
+    @property
+    def is_pinned(self) -> bool:
+        return self._pin_btn.isChecked()
+
+    def set_pinned(self, pinned: bool) -> None:
+        self._pin_btn.setChecked(pinned)
+
+    def _pin_changed(self, pinned: bool):
+        self._pin_btn.setToolTip(tr("unpin" if pinned else "pin"))
+        self._pin_btn.setAccessibleName(self._pin_btn.toolTip())
+        refresh_icons(self)
+        self._set_status(self._status_text)
+        self.pin_toggled.emit(pinned)
+
+    @property
+    def can_replace(self) -> bool:
+        return self._is_editable and not (self._is_word_lookup or self._ocr or self._quick_input)
+
     def set_offline_card(self, offline: bool) -> None:
-        self._offline_card = offline
-        self._error_key_btn.setText(tr("settings" if offline else "set_key"))
-        self._update_dict_controls_visibility()
+        if self._offline_card != offline:
+            self._offline_card = offline
+            self._error_key_btn.setText(tr("configure_api" if offline else "set_key"))
+            self._update_dict_controls_visibility()
+            self._fit_controls()
 
     def _on_error_key_clicked(self) -> None:
         if self._offline_card:
@@ -229,9 +283,7 @@ class PopupWindow(QWidget):
 
     def _update_dict_controls_visibility(self) -> None:
         show_dict = self._active_tab == "translate" and self._is_word_lookup
-        self._direction_badge.setVisible(
-            self._active_tab == "translate" and not (show_dict and not self._ocr_row.isHidden())
-        )
+        self.set_context_badges()
         self._us_audio_btn.setVisible(show_dict)
         self._uk_audio_btn.setVisible(show_dict)
         self._star_btn.setVisible(show_dict)
@@ -245,19 +297,18 @@ class PopupWindow(QWidget):
             btn.style().unpolish(btn)
             btn.style().polish(btn)
 
-        self._options_layout.setSpacing(10 if is_tr else 7)
         self._target_lang_combo.setVisible(is_tr)
-        self._direction_badge.setVisible(is_tr)
         self._tone_combo.setVisible(not is_tr)
         self._write_lang_combo.setVisible(not is_tr)
-        self._write_hint_badge.setVisible(not is_tr)
         self._diff_btn.setVisible(not is_tr)
-        self._custom_instruction_edit.setVisible(not is_tr)
+        self._instruction_bar.setVisible(not is_tr)
+        refresh_icons(self)
         self._update_dict_controls_visibility()
         self._fit_controls()
 
     def _on_diff_toggled(self, checked: bool) -> None:
         self._diff_enabled = checked
+        refresh_icons(self)
         if self._current_output.strip():
             self._render_output_view(scroll_to_bottom=False)
 
@@ -267,6 +318,11 @@ class PopupWindow(QWidget):
 
     def _on_custom_instruction_submit(self) -> None:
         if not self.isVisible() or self._active_tab != "write":
+            return
+        if self._source_dirty:
+            self._submit_source()
+            return
+        if not self._source_text.strip():
             return
         self.request_generation.emit(
             "write",
@@ -284,7 +340,7 @@ class PopupWindow(QWidget):
             return
         self._active_tab = tab
         self._refresh_tab_visuals()
-        if trigger:
+        if trigger and self._source_text.strip() and not self._source_dirty:
             self.request_generation.emit(
                 self._active_tab,
                 self.current_target_language,
@@ -296,7 +352,7 @@ class PopupWindow(QWidget):
         self.set_active_tab(tab, trigger=True)
 
     def _on_option_changed(self) -> None:
-        if self._suppress_option_events or not self.isVisible():
+        if self._suppress_option_events or not self.isVisible() or self._source_dirty or not self._source_text.strip():
             return
         self.request_generation.emit(
             self._active_tab,
@@ -306,6 +362,8 @@ class PopupWindow(QWidget):
         )
 
     def _on_regenerate_clicked(self) -> None:
+        if not self._source_text.strip() or self._source_dirty:
+            return
         self.request_generation.emit(
             self._active_tab,
             self.current_target_language,
@@ -324,27 +382,80 @@ class PopupWindow(QWidget):
     def _reset_copy_btn_label(self) -> None:
         self._copy_btn.setText(" " + tr("copy"))
 
+    @property
+    def source_text(self) -> str:
+        return self._source_edit.toPlainText()
+
+    def focus_source(self) -> None:
+        if not self.testAttribute(Qt.WA_DontShowOnScreen):
+            self.raise_()
+            self.activateWindow()
+        self._source_edit.setFocus()
+
     def _translate_ocr_controls(self) -> None:
         self._ocr_copy_btn.setText(tr("copied" if self._ocr_feedback.isActive() else "ocr_copy"))
         self._ocr_vision_btn.setText(tr("ocr_retry" if self._ocr_retry else "ocr_again"))
         self._ocr_vision_btn.setToolTip(tr("ocr_share"))
+        self._source_run_btn.setText(tr("source_run"))
+        self._source_run_btn.setToolTip(tr("source_run_tip"))
+        self._source_title.setText(tr("quick_input" if self._quick_input else "source_ocr" if self._ocr else "source"))
+        self._source_toggle.setText(tr("source") + (" ▴" if self._source_toggle.isChecked() else " ▾"))
+        self._source_edit.setPlaceholderText(tr("quick_hint" if self._quick_input else "source_hint"))
+        self._source_edit.setAccessibleName(self._source_title.text())
+        self._output_view.setPlaceholderText(tr("quick_result") if self._quick_input else "")
+
+    def _toggle_source(self, expanded: bool):
+        if self._quick_input and not expanded:
+            self._source_toggle.setChecked(True)
+            return
+        self._source_panel.setVisible(expanded)
+        self._translate_ocr_controls()
+        self._fit_controls()
+        if expanded:
+            self._source_edit.setFocus()
+
+    def _source_changed(self):
+        self._ocr_feedback.stop()
+        self._ocr_copy_btn.setText(tr("ocr_copy"))
+        text = self.source_text
+        self._source_dirty = text != self._source_text.replace("\r\n", "\n").replace("\r", "\n")
+        has_input = bool(text.strip())
+        self._ocr_copy_btn.setVisible(has_input)
+        self._source_run_btn.setVisible(self._quick_input or self._source_dirty)
+        self._source_run_btn.setEnabled(has_input)
+        self._instruction_run_btn.setEnabled(has_input)
+        self._regen_btn.setEnabled(bool(self._source_text.strip()) and not self._source_dirty)
+        self._update_button_states()
+
+    def _submit_source(self):
+        text = self.source_text
+        if not text.strip():
+            return
+        self._source_text = text
+        self._source_changed()
+        self.source_submitted.emit(text)
+
+    def _copy_source(self):
+        if self._ocr:
+            self.copy_ocr_requested.emit()
+        elif self.source_text.strip():
+            self.copy_requested.emit(self.source_text)
+            self.show_ocr_copied()
 
     def set_ocr_actions(self, *, copy: bool = False, vision: bool = False) -> None:
-        self._ocr_feedback.stop()
+        self._ocr = copy or vision
+        self._vision_available = vision
         self._ocr_retry = not copy and vision
+        self._set_source_mode()
+
+    def _set_source_mode(self):
+        self._ocr_feedback.stop()
+        self._ocr_vision_btn.setVisible(self._ocr and self._vision_available)
+        self._source_toggle.setEnabled(not self._quick_input)
+        self._source_toggle.setChecked(self._ocr or self._quick_input)
         self._translate_ocr_controls()
-        self._ocr_copy_btn.setVisible(copy)
-        self._ocr_vision_btn.setVisible(vision)
-        active = copy or vision
-        if active == self._ocr_row.isHidden():
-            if active:
-                self._ocr_row.layout().addWidget(self._deep_dive_btn)
-            else:
-                self._options_layout.insertWidget(self._options_layout.indexOf(self._diff_btn), self._deep_dive_btn)
-        self._replace_btn.setVisible(not active)
-        self._output_view.setMinimumHeight(36 if active else 0)
-        self._ocr_row.setVisible(active)
-        self._update_dict_controls_visibility()
+        self._source_changed()
+        self.set_context_badges()
         self._fit_controls()
 
     def show_ocr_copied(self) -> None:
@@ -352,46 +463,46 @@ class PopupWindow(QWidget):
         self._translate_ocr_controls()
 
     def _on_replace_clicked(self) -> None:
-        if not self._is_editable or self._is_streaming:
-            return
-        text = self._current_output.strip()
-        if not text:
-            return
-        self.replace_requested.emit(text)
+        if self.can_replace and not self._source_dirty and not self._is_streaming and self._current_output.strip():
+            self.replace_requested.emit(self._current_output.strip())
 
     def _on_replace_shortcut(self) -> None:
-        if self._replace_btn.isEnabled():
+        if self._source_edit.isVisible() and self.focusWidget() is self._source_edit:
+            self._submit_source()
+        elif self._replace_btn.isEnabled():
             self._on_replace_clicked()
 
     def _update_button_states(self) -> None:
         has_text = bool(self._current_output.strip())
         self._copy_btn.setEnabled(has_text)
-        can_replace = self._is_editable and has_text and not self._is_streaming
-        self._replace_btn.setEnabled(can_replace)
-        self._replace_btn.setIcon(
-            self._replace_icon_on if can_replace else self._replace_icon_off
-        )
-        if not self._is_editable:
-            self._replace_btn.setToolTip(tr("readonly_tip"))
-        else:
-            self._replace_btn.setToolTip(tr("replace_tip"))
-
-        self._fit_controls()
+        ready = has_text and not self._is_streaming and not self._source_dirty
+        self._replace_btn.setEnabled(self.can_replace and ready)
+        self._replace_btn.setVisible(self.can_replace)
+        primary = not self.can_replace
+        if self._copy_btn.property("primary") != primary:
+            self._copy_btn.setProperty("primary", primary)
+            self._copy_btn.setIcon(self._copy_icon_primary if primary else self._copy_icon_normal)
+            self._copy_btn.style().unpolish(self._copy_btn)
+            self._copy_btn.style().polish(self._copy_btn)
 
     def _fit_controls(self) -> None:
-        # Reserve space for localized text as well as the custom combo chevrons.
+        # Only structural transitions need text metrics. Streaming never enters this method.
+        previous = self.size()
         for combo in (self._target_lang_combo, self._tone_combo, self._write_lang_combo):
             metrics = combo.fontMetrics()
-            longest = max(
-                (metrics.horizontalAdvance(combo.itemText(i)) for i in range(combo.count())),
-                default=0,
-            )
-            # The two Write selectors share the row. Their QSS frame and chevron consume 40 px.
-            padding = 48 if combo is self._target_lang_combo else 42
-            combo.setMinimumWidth(max(122, min(260, longest + padding)))
+            longest = max((metrics.horizontalAdvance(combo.itemText(i)) for i in range(combo.count())), default=0)
+            combo.setMinimumWidth(max(98, min(200, longest + 40)))
         self.layout().invalidate()
         self.layout().activate()
-        self.setMinimumWidth(max(360, self.layout().minimumSize().width()))
+        self._fit_error()
+        minimum = self.layout().minimumSize()
+        header_width = self._header.layout().sizeHint().width() + self.layout().contentsMargins().left() * 2
+        self.setMinimumSize(max(360, minimum.width(), header_width), max(255, minimum.height()))
+        if self._auto_size == previous or self.size() != previous:
+            # A wrapped error or longer translation may briefly need more room.
+            self.resize(*self._preferred_size)
+            self._auto_size = self.size()
+        self._position_overlays()
 
     def open_for_selection(
         self,
@@ -401,19 +512,26 @@ class PopupWindow(QWidget):
         anchor_phys_y: int,
         *,
         ocr: bool = False,
+        quick_input: bool = False,
     ) -> None:
         """Open popup neatly below/beside the selection anchor."""
-        self._is_editable = is_editable
+        self._is_editable = is_editable and not (ocr or quick_input)
         self._is_streaming = False
         self._is_word_lookup = False
         self._offline_card = False
         self._word_hint = ""
         self._source_text = source_text
+        self._ocr, self._quick_input = ocr, quick_input
         if not ocr:
-            self.set_ocr_actions()
-        for control in (self._tab_translate_btn, self._tab_write_btn, self._target_lang_combo, self._regen_btn):
-            control.setEnabled(bool(source_text))
+            self._ocr_retry = self._vision_available = False
+        self._spinner.stop()
+        self._copy_feedback_timer.stop()
         self._current_output = ""
+        self._error_text = ""
+        self._direction = ("zh", "en")
+        with QSignalBlocker(self._source_edit):
+            self._source_edit.setPlainText(source_text)
+        self._set_source_mode()
         self._custom_instruction_edit.clear()
         self._error_banner.hide()
         self._output_view.clear()
@@ -422,6 +540,7 @@ class PopupWindow(QWidget):
 
         self._refresh_tab_visuals()
         self._update_button_states()
+        self.resize(*self._preferred_size)
 
         metrics = get_monitor_metrics(anchor_phys_x, anchor_phys_y)
         tx, ty, _, _ = compute_clamped_physical_pos(
@@ -435,15 +554,17 @@ class PopupWindow(QWidget):
         )
 
         hwnd = int(self.winId())
-        apply_win11_dark_rounded(hwnd, border_rgb=WINDOW_BORDER_RGB)
-        set_window_physical_position(hwnd, tx, ty, no_activate=False)
+        self._style_frame()
+        if not self.testAttribute(Qt.WA_DontShowOnScreen):
+            set_window_physical_position(hwnd, tx, ty, no_activate=False)
         self.show()
         self._position_overlays()
-        apply_win11_dark_rounded(hwnd, border_rgb=WINDOW_BORDER_RGB)
-        set_window_physical_position(hwnd, tx, ty, no_activate=False)
-        self.raise_()
-        self.activateWindow()
-        self._output_view.setFocus()
+        self._style_frame()
+        if not self.testAttribute(Qt.WA_DontShowOnScreen):
+            set_window_physical_position(hwnd, tx, ty, no_activate=False)
+            self.raise_()
+            self.activateWindow()
+        (self._source_edit if quick_input else self._output_view).setFocus()
 
     def set_context_badges(
         self,
@@ -455,12 +576,24 @@ class PopupWindow(QWidget):
         if write_hint is not None:
             self._write_hint = write_hint
         source, target = self._direction
-        if source == "dictionary":
-            direction = tr("dictionary_en" if target == "en" else "dictionary_zh")
+        if self._quick_input:
+            text = tr("quick_input")
+        elif self._active_tab == "write":
+            text = render(self._write_hint)
+        elif self._offline_card:
+            text = tr("offline_badge")
+        elif source == "dictionary":
+            text = tr("dictionary_en" if target == "en" else "dictionary_zh")
         else:
-            direction = f"{target_label(source)} → {target_label(target)}"
-        self._direction_badge.setText(direction)
-        self._write_hint_badge.setText(render(self._write_hint))
+            def compact(code):
+                if code in ("zh", "zh-CN", "zh-TW", "en"):
+                    return tr("badge_en" if code == "en" else "badge_zh")
+                return target_label(code)
+
+            text = f"{compact(source)} → {compact(target)}"
+        self._context_badge.setToolTip(text)
+        metrics = self._context_badge.fontMetrics()
+        self._context_badge.setText(metrics.elidedText(text, Qt.ElideRight, 96))
 
     def retranslate(self) -> None:
         # Never reopen the selection or touch the document during a UI language change.
@@ -473,10 +606,15 @@ class PopupWindow(QWidget):
             (self._copy_btn, "copied" if self._copy_feedback_timer.isActive() else "copy"),
             (self._replace_btn, "replace"),
         ):
-            button.setText(" " + tr(key))
-        self._settings_btn.setToolTip(tr("settings"))
+            button.setText(tr(key) if key in ("translate", "write", "us", "uk") else " " + tr(key))
+        self._settings_btn.setToolTip(tr("settings_center"))
+        self._pin_btn.setToolTip(tr("unpin" if self.is_pinned else "pin"))
+        self._instruction_run_btn.setToolTip(tr("instruction_run"))
         self._translate_ocr_controls()
         self._close_btn.setToolTip(tr("close"))
+        for btn in (self._pin_btn, self._settings_btn, self._close_btn, self._instruction_run_btn):
+            btn.setAccessibleName(btn.toolTip())
+        self._replace_btn.setToolTip(tr("replace_tip"))
         self._us_audio_btn.setToolTip(tr("us_tip"))
         self._uk_audio_btn.setToolTip(tr("uk_tip"))
         self._diff_btn.setToolTip(tr("diff_tip"))
@@ -485,12 +623,12 @@ class PopupWindow(QWidget):
         self._write_lang_combo.setAccessibleName(tr("output_language"))
         self._write_lang_combo.setToolTip(tr("output_language"))
         self._custom_instruction_edit.setPlaceholderText(tr("instruction"))
-        self._error_key_btn.setText(tr("settings" if self._offline_card else "set_key"))
+        self._error_key_btn.setText(tr("configure_api" if self._offline_card else "set_key"))
         self._deep_dive_btn.setText(tr("dict_ai"))
         self._deep_dive_btn.setToolTip(tr("dict_ai_tip"))
         self._error_label.setText(render(self._error_text))
         self._fit_error()
-        self._status_label.setText(render(self._status_text))
+        self._set_status(self._status_text)
         for combo, label in (
             (self._target_lang_combo, target_label), (self._write_lang_combo, write_language_label)
         ):
@@ -503,11 +641,12 @@ class PopupWindow(QWidget):
         self.set_context_badges()
         self.set_favorite_state(self._is_favorite)
         self._update_button_states()
+        self._fit_controls()
         scroll.setValue(position)
 
     def _set_status(self, text: str) -> None:
         self._status_text = text
-        self._status_label.setText(render(text))
+        self._status_label.setText(tr("pinned") if self.is_pinned else render(text))
 
     def _render_output_view(self, scroll_to_bottom: bool = False) -> None:
         sb = self._output_view.verticalScrollBar()
@@ -521,7 +660,8 @@ class PopupWindow(QWidget):
             is_word_lookup=self._is_word_lookup,
         )
         if self._is_word_lookup and self._word_hint:
-            rendered = f'<div style="color: #9BA0AA;">{html.escape(self._word_hint)}</div>' + rendered
+            muted = current_palette().text_muted
+            rendered = f'<div style="color: {muted};">{html.escape(self._word_hint)}</div>' + rendered
         self._output_view.setHtml(rendered)
         if scroll_to_bottom and at_bottom:
             sb.setValue(sb.maximum())
@@ -536,9 +676,9 @@ class PopupWindow(QWidget):
         self._output_view.clear()
         self._set_status("")
         self._update_dict_controls_visibility()
-        self._position_overlays()
-        self._spinner.start()
         self._update_button_states()
+        self._fit_controls()
+        self._spinner.start()
 
     def append_stream_chunk(self, chunk: str) -> None:
         if not chunk:
@@ -547,7 +687,8 @@ class PopupWindow(QWidget):
             self._spinner.stop()
         self._current_output += chunk
         self._render_output_view(scroll_to_bottom=True)
-        self._update_button_states()
+        if not self._copy_btn.isEnabled() and chunk.strip():
+            self._copy_btn.setEnabled(True)
 
     def finish_streaming(self, full_text: str, elapsed_s: float) -> None:
         self._spinner.stop()
@@ -576,6 +717,7 @@ class PopupWindow(QWidget):
         else:
             self._set_status(Message("readonly") if not self._is_editable else "")
         self._update_button_states()
+        self._fit_controls()
 
     def _fit_error(self) -> None:
         if not self._error_banner.isHidden():
@@ -588,13 +730,15 @@ class PopupWindow(QWidget):
         self._is_streaming = False
         self._error_text = message
         self._error_label.setText(render(message))
+        self._error_key_btn.setText(tr("configure_api" if self._offline_card else "set_key"))
         self._error_key_btn.setVisible(show_key_button)
         self._error_banner.show()
         self._set_status("")
         self._update_button_states()
-        self._fit_error()
+        self._fit_controls()
 
     def close_popup(self) -> None:
+        self.set_pinned(False)
         self._spinner.stop()
         if self.isVisible():
             self.hide()
@@ -680,10 +824,11 @@ class PopupWindow(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._resize_edges:
+        if self._resize_edges and event.button() == Qt.LeftButton:
             self._resize_edges = 0
             self._resize_start_pos = None
-            self.size_changed.emit(self.width(), self.height())
+            if self.size() != self._resize_start_geom.size():
+                self.size_changed.emit(self.width(), self.height())
             event.accept()
             return
         if self._drag_offset is not None:
@@ -696,5 +841,3 @@ class PopupWindow(QWidget):
         super().resizeEvent(event)
         self._position_overlays()
         self._fit_error()
-        if self.isVisible() and not self._resize_edges:
-            self.size_changed.emit(self.width(), self.height())

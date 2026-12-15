@@ -32,6 +32,7 @@ class OcrFlow(QObject):
         self._stop: threading.Event | None = None
         self._anchor = (0, 0)
         self._windows = False
+        self._action = "translate"
         self.finished.connect(self._finish)
         app.screenshot_ocr_requested.connect(self.begin)
         app._popup.copy_ocr_requested.connect(self.copy_original)
@@ -72,16 +73,18 @@ class OcrFlow(QObject):
         self.cancel()
         self.app._tray.notify(APP_NAME, tr("ocr_capture_error"), is_error=True)
 
-    def _selected(self, png: bytes, x: int, y: int) -> None:
+    def _selected(self, png: bytes, x: int, y: int, action: str = "translate") -> None:
+        mode = action if action in ("translate", "copy_only", "vision") else "translate"
         self.overlay = None
         self.app._hooks.selection_enabled = self.app._selection_hook_needed
         self.app._ocr_png_bytes = png
         self._anchor = (x, y)
-        self._start(vision=False)
+        self._start(vision=mode == "vision", action=mode)
 
     def cancel(self) -> None:
         app = self.app
         self._defer.stop()
+        self._action = "translate"
         if self.overlay is not None:
             self.overlay.release()
             self.overlay = None
@@ -102,15 +105,17 @@ class OcrFlow(QObject):
     def copy_original(self) -> None:
         app = self.app
         ctx = app._active_selection
-        if ctx and ctx.gesture == "ocr" and app._popup_flow.copy_text(app, ctx.text):
+        text = app._popup.source_text
+        if ctx and ctx.gesture == "ocr" and text.strip() and app._popup_flow.copy_text(app, text):
             app._popup.show_ocr_copied()
 
     def retry_with_vision(self) -> None:
         if self._windows and self._stop is None and self.app._ocr_png_bytes is not None:
-            self._start(vision=True)
+            self._start(vision=True, action="translate")
 
-    def _start(self, *, vision: bool) -> None:
+    def _start(self, *, vision: bool, action: str = "translate") -> None:
         app = self.app
+        self._action = action
         config = app._config.ocr
         if vision:
             config = replace(config, engine="vision")
@@ -150,23 +155,35 @@ class OcrFlow(QObject):
         app = self.app
         app._hooks.ocr_active = False
         self._stop = None
+        action, self._action = self._action, "translate"
         app._status_pill.dismiss()
         x, y = self._anchor
         if isinstance(result, OcrError):
             if result.code == "cancelled":
                 self.cancel()
                 return
-            self._windows = offline or self._windows
-            ctx = app._active_selection
+            self._windows = offline
+            # A failed offline pass can still be corrected manually in the source editor.
+            ctx = app._active_selection or SelectionContext("", 0, 0, "", False, x, y, gesture="ocr")
+            app._active_selection = ctx
             app._popup.set_active_tab("translate")
             app._popup.set_offline_card(False)
-            app._popup.set_ocr_actions(copy=bool(ctx), vision=self._windows)
-            app._popup.open_for_selection(ctx.text if ctx else "", False, x, y, ocr=True)
+            app._popup.set_ocr_actions(copy=bool(ctx.text), vision=self._windows and app._ocr_png_bytes is not None)
+            app._popup.open_for_selection(ctx.text, False, x, y, ocr=True)
             app._popup.show_error(result.user_message, show_key_button=result.code in ("missing_key", "auth"))
             app._hooks.popup_visible = True
+            return
+        if action == "copy_only":
+            copied = app._popup_flow.copy_text(app, result.text)
+            app._ocr_png_bytes = None
+            app._active_selection = None
+            self._windows = False
+            app._popup.set_ocr_actions()
+            if copied:
+                app._tray.notify(APP_NAME, tr("ocr_copied", count=len(result.text.strip())), is_error=False)
             return
         self._windows = result.engine == "windows"
         ctx = SelectionContext(result.text, 0, 0, "", False, x, y, gesture="ocr")
         app._active_selection = ctx
-        app._popup.set_ocr_actions(copy=True, vision=self._windows)
+        app._popup.set_ocr_actions(copy=True, vision=self._windows and app._ocr_png_bytes is not None)
         app._popup_flow.open_translation(app, ctx)

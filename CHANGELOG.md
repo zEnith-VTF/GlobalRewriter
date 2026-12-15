@@ -4,6 +4,29 @@ Changes are grouped by release following [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-15
+
+### Added
+
+- **Unified Fluent theme system (`ui/theme.py`)** with **Dark**, **Light**, and **Follow system** (`auto`) modes, Windows DWM title-bar/corner/border synchronization, live hot-switching without restart, and application-wide custom Fluent checkbox painting (`FluentCheckboxStyle`).
+- **Themed dialogs (`ui/dialogs.py`)** replacing raw system message boxes across settings notices, credential prompts, plaintext key migration, and update dialogs.
+- **Five-section Windows 11 Fluent Settings Center (`ui/settings/`)** covering **Model & API**, **Dictionary & Audio**, **Screenshot OCR**, **General & Hotkeys**, and **About & Diagnostics**, with draft staging and atomic save/rollback, live theme/language preview that reverts on cancel, an interactive global shortcut recorder with conflict validation, and an application process exclusion editor.
+- **Two-stage Snipaste-style Screenshot OCR (`ui/screenshot_overlay.py` & `ocr_flow.py`)** with 1px physical-pixel crosshair tracking in idle state, 8 corner/edge resize handles plus interior move drag clamped to multi-monitor mixed-DPI virtual desktop bounds, and a DPR-scaled auto-flipping 4-button floating action bar (**Translate** / `Enter` / double-click, **Copy text** / `C`, **Vision** / `V`, **Cancel** / `Esc` / right-click).
+- **Offline Copy-text OCR path (`copy_only`)** that runs `Windows.Media.Ocr` locally with zero tokens, writes recognized text straight to the clipboard (preserving `Win+V` history), displays a tray confirmation, and releases the in-memory PNG immediately without opening the popup; falls back gracefully to the popup with **Retry with Vision** on offline failure.
+- **Popup Pin, editable source bar, and Quick input** in the redesigned three-zone popup (`ui/popup/`): expand and edit source text inline to re-translate or rewrite without losing an OCR crop, pin the popup to ignore outside clicks and stray selections, or left-click the tray icon to open a blank quick-input scratchpad directly.
+- **First-run Welcome guide (`ui/welcome_dialog.py`)**, a non-modal localized overview of the four entry points and current shortcuts shown once on eligible tray launches and guarded away from existing profiles, smoke runs, and hidden-tray sessions.
+- **Light-mode and Screenshot OCR bilingual previews** in `docs/images/` and `docs/images/zh/`, plus refreshed v1.4.0 screenshots and demo GIF.
+
+### Changed
+
+- **Popup visual hierarchy and streaming performance**: separated header, context toolbar, content card, and footer; unified dictionary example sentences and translations into a single continuous left-accent quote block; added an explicit run button beside custom rewrite instructions; promoted **Copy** to the primary action on read-only, dictionary, OCR, and quick-input views while hiding **Replace**; eliminated per-chunk layout reflows during streaming and restricted size persistence to actual manual resize drags.
+- **Streamlined tray interaction**: single left-click on the tray icon opens Quick input, while the right-click menu is organized into four focused sections with a **Selection triggers** submenu and live dark/light menu styling.
+
+### Fixed
+
+- Guarded offscreen Qt windows (`WA_DontShowOnScreen`) from native positioning, raising, or foreground activation across popups and the screenshot overlay, backed by a full-suite visibility audit.
+- Preserved original external selection text for Undo even after editing source text inline inside the popup.
+
 ## [1.3.0] - 2026-12-14
 
 ### Added

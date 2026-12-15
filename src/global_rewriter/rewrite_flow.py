@@ -77,7 +77,7 @@ class RewriteFlow:
                     replacement_text, self.paste_shortcut, restore_delay_ms=300
                 )
                 app._last_undo = UndoRecord(
-                    original_text=ctx.text,
+                    original_text=ctx.original_text if ctx.original_text is not None else ctx.text,
                     replaced_text=replacement_text,
                     root_hwnd=ctx.root_hwnd,
                     created_at=time.monotonic(),
