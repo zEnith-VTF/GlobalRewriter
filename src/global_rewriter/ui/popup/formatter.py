@@ -38,7 +38,7 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
 
     lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     blocks: list[str] = []
-    in_examples = False
+    examples: list[str] = []
     headword_done = False
 
     for raw_line in lines:
@@ -66,26 +66,19 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
                 )
             continue
 
-        # 2. Example sentence block (muted secondary styling with compact top gap)
-        m_ex = _EXAMPLE_PREFIX_RE.match(stripped)
-        if m_ex:
-            in_examples = True
-            prefix = html.escape(m_ex.group(1))
+        # Qt paints paragraph backgrounds separately. Group the entire example in one cell.
+        if match := _EXAMPLE_PREFIX_RE.match(stripped):
+            prefix = html.escape(match[1])
             if prefix.lower().startswith("e.g."):
                 prefix += " "
-            rest = html.escape(m_ex.group(2))
-            blocks.append(
-                f'<p style="margin: 10px 0 2px 0; font-size: 13px; line-height: 135%; '
-                f'background-color: {palette.example_bg}; color: {palette.example_fg};">'
-                f'<span style="color: {palette.example_sub_fg};">{prefix}</span>{rest}</p>'
+            examples.append(
+                f'<span style="font-size: 13px; color: {palette.example_fg};">'
+                f'<span style="color: {palette.example_sub_fg};">{prefix}</span>{html.escape(match[2])}</span>'
             )
             continue
-
-        if in_examples:
-            blocks.append(
-                f'<p style="margin: 0 0 2px 0; font-size: 12.5px; line-height: 135%; '
-                f'background-color: {palette.example_bg}; color: {palette.example_sub_fg};">'
-                f'{html.escape(stripped)}</p>'
+        if examples:
+            examples.append(
+                f'<span style="font-size: 12px; color: {palette.example_sub_fg};">{html.escape(stripped)}</span>'
             )
             continue
 
@@ -107,6 +100,12 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
                 f'color: {palette.text_primary}; font-weight: 500;">{html.escape(stripped)}</p>'
             )
 
+    if examples:
+        blocks.append(
+            '<table width="100%" cellspacing="0" cellpadding="0" style="margin-top: 8px;"><tr>'
+            f'<td style="background-color: {palette.example_bg}; border-left: 3px solid {palette.accent_border}; '
+            f'padding: 7px 10px;">{"<br/>".join(examples)}</td></tr></table>'
+        )
     return f'<div style="font-family: {font_stack};">{"".join(blocks)}</div>'
 
 

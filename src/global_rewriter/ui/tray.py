@@ -156,6 +156,7 @@ class TrayManager(QObject):
     reload_config_requested = pyqtSignal()
     language_requested = pyqtSignal(str)
     open_settings_requested = pyqtSignal()
+    quick_input_requested = pyqtSignal()
     screenshot_ocr_requested = pyqtSignal()
     set_api_key_requested = pyqtSignal()
     export_vocab_requested = pyqtSignal()
@@ -185,9 +186,33 @@ class TrayManager(QObject):
         self._tray = QSystemTrayIcon(self._icons["idle"], self)
         self._tray.setToolTip(f"{APP_NAME} — {tr('idle')}")
 
+        self._tray.activated.connect(self._on_activated)
         self._menu = QMenu()
+        self._quick_input_action = self._menu.addAction("")
+        self._quick_input_action.triggered.connect(self.quick_input_requested.emit)
+        self._ocr_shortcut = ""
+        self._ocr_enabled = True
+        self._ocr_action = self._menu.addAction("")
+        self._ocr_action.triggered.connect(self.screenshot_ocr_requested.emit)
+        self._pause_action = self._menu.addAction("")
+        self._pause_action.setCheckable(True)
+        self._pause_action.toggled.connect(self._on_pause_toggled)
+        self._menu.addSeparator()
 
-        # 1. Current Mode (Radio submenu)
+        self._trigger_menu = self._menu.addMenu("")
+        self._floating_action = self._trigger_menu.addAction("")
+        self._alt_only_action = self._trigger_menu.addAction("")
+        self._dbl_translate_action = self._trigger_menu.addAction("")
+        for action, initial, signal in (
+            (self._floating_action, floating_enabled, self.floating_toggled),
+            (self._alt_only_action, alt_only, self.alt_only_toggled),
+            (self._dbl_translate_action, double_click_translate, self.double_click_translate_toggled),
+        ):
+            action.setCheckable(True)
+            action.setChecked(initial)
+            action.toggled.connect(signal.emit)
+        self.autostart_enabled = autostart_enabled
+
         self._mode_menu = self._menu.addMenu(tr("mode"))
         self._mode_group = QActionGroup(self._menu)
         self._mode_group.setExclusive(True)
@@ -215,76 +240,16 @@ class TrayManager(QObject):
             lambda action: self.language_requested.emit(action.data())
         )
 
-        # 2. Floating Icon toggles
-        self._ocr_shortcut = ""
-        self._ocr_enabled = True
-        self._ocr_action = self._menu.addAction("")
-        self._ocr_action.triggered.connect(self.screenshot_ocr_requested.emit)
-        self._floating_action = QAction(tr("float"), self._menu)
-        self._floating_action.setCheckable(True)
-        self._floating_action.setChecked(floating_enabled)
-        self._floating_action.toggled.connect(self.floating_toggled.emit)
-        self._menu.addAction(self._floating_action)
-
-        self._alt_only_action = QAction(tr("alt"), self._menu)
-        self._alt_only_action.setCheckable(True)
-        self._alt_only_action.setChecked(alt_only)
-        self._alt_only_action.toggled.connect(self.alt_only_toggled.emit)
-        self._menu.addAction(self._alt_only_action)
-
-        self._dbl_translate_action = QAction(tr("double"), self._menu)
-        self._dbl_translate_action.setCheckable(True)
-        self._dbl_translate_action.setChecked(double_click_translate)
-        self._dbl_translate_action.toggled.connect(self.double_click_translate_toggled.emit)
-        self._menu.addAction(self._dbl_translate_action)
-
-        # 3. Pause / Resume
-        self._pause_action = QAction(tr("pause"), self._menu)
-        self._pause_action.setCheckable(True)
-        self._pause_action.setChecked(False)
-        self._pause_action.toggled.connect(self._on_pause_toggled)
-        self._menu.addAction(self._pause_action)
-
         self._menu.addSeparator()
-
-        # 4. Configuration, model settings & vocabulary export
-        self._open_settings = QAction(tr("settings_menu"), self._menu)
+        self._open_settings = self._menu.addAction("")
         self._open_settings.triggered.connect(self.open_settings_requested.emit)
-        self._menu.addAction(self._open_settings)
-
-        self._set_key = QAction(tr("key_menu"), self._menu)
-        self._set_key.triggered.connect(self.set_api_key_requested.emit)
-        self._menu.addAction(self._set_key)
-
-        self._export_vocab_action = QAction(tr("export"), self._menu)
+        self._export_vocab_action = self._menu.addAction("")
         self._export_vocab_action.triggered.connect(self.export_vocab_requested.emit)
-        self._menu.addAction(self._export_vocab_action)
-
-        self._open_cfg = QAction(tr("open_config"), self._menu)
-        self._open_cfg.triggered.connect(self.open_config_requested.emit)
-        self._menu.addAction(self._open_cfg)
-
-        self._reload_cfg = QAction(tr("reload"), self._menu)
-        self._reload_cfg.triggered.connect(self.reload_config_requested.emit)
-        self._menu.addAction(self._reload_cfg)
-
-        self._export_diagnostics_action = QAction(tr("export_diagnostics"), self._menu)
-        self._export_diagnostics_action.triggered.connect(self.export_diagnostics_requested.emit)
-        self._menu.addAction(self._export_diagnostics_action)
         self._update_action = self._menu.addAction("")
         self._update_action.triggered.connect(self.check_updates_requested.emit)
-
-        self._autostart_action = QAction(tr("startup"), self._menu)
-        self._autostart_action.setCheckable(True)
-        self._autostart_action.setChecked(autostart_enabled)
-        self._autostart_action.toggled.connect(self.autostart_toggled.emit)
-        self._menu.addAction(self._autostart_action)
-
         self._menu.addSeparator()
-
-        self._quit_act = QAction(tr("quit"), self._menu)
+        self._quit_act = self._menu.addAction("")
         self._quit_act.triggered.connect(self.quit_requested.emit)
-        self._menu.addAction(self._quit_act)
 
         self._status = "idle"
         self._vocab_count = 0
@@ -298,9 +263,13 @@ class TrayManager(QObject):
         else:
             logging.getLogger(__name__).info("Tray initialized visible=%s", self._tray.isVisible())
 
+    def _on_activated(self, reason) -> None:
+        if reason == QSystemTrayIcon.Trigger and self._menu.isEnabled():
+            self.quick_input_requested.emit()
+
     def _apply_theme(self) -> None:
         style = build_menu_qss(current_palette())
-        for menu in (self._menu, self._mode_menu, self._language_menu):
+        for menu in (self._menu, self._trigger_menu, self._mode_menu, self._language_menu):
             menu.setStyleSheet(style)
 
     def set_ocr(self, enabled: bool, shortcut: str) -> None:
@@ -314,7 +283,9 @@ class TrayManager(QObject):
         self.retranslate()
 
     def retranslate(self) -> None:
-        self._language_menu.setTitle(tr("language"))
+        self._quick_input_action.setText(tr("quick_menu"))
+        self._trigger_menu.setTitle(tr("trigger_menu"))
+        self._language_menu.setTitle(tr("interface"))
         for code, action in self._language_actions.items():
             # Keep each language recognizable even in the other locale.
             action.setText(tr("system") if code == "auto" else STRINGS[code][code])
@@ -324,18 +295,13 @@ class TrayManager(QObject):
         self._mode_menu.setTitle(tr("mode") if english else f"{tr('mode')} · {target}")
         for mode, action in self._mode_actions.items():
             action.setText(tr(MODE_LABELS[mode] if english else f"tone_{mode}"))
-        self._floating_action.setText(tr("float"))
+        self._floating_action.setText(tr("show_floating"))
         self.set_ocr(self._ocr_enabled, self._ocr_shortcut)
         self._alt_only_action.setText(tr("alt"))
-        self._dbl_translate_action.setText(tr("double"))
+        self._dbl_translate_action.setText(tr("browser_double"))
         self._pause_action.setText(tr("resume" if self._pause_action.isChecked() else "pause"))
         self._open_settings.setText(tr("settings_menu"))
-        self._set_key.setText(tr("key_menu"))
-        self._open_cfg.setText(tr("open_config"))
-        self._reload_cfg.setText(tr("reload"))
-        self._export_diagnostics_action.setText(tr("export_diagnostics"))
         self.set_update_busy(not self._update_action.isEnabled())
-        self._autostart_action.setText(tr("startup"))
         self._quit_act.setText(tr("quit"))
         self.set_vocab_count(self._vocab_count)
         self.set_status(self._status)
@@ -372,10 +338,10 @@ class TrayManager(QObject):
             act.setChecked(True)
             act.blockSignals(False)
 
+        self.autostart_enabled = autostart_enabled
         pairs = [
             (self._floating_action, floating_enabled),
             (self._alt_only_action, alt_only),
-            (self._autostart_action, autostart_enabled),
         ]
         if double_click_translate is not None:
             pairs.append((self._dbl_translate_action, double_click_translate))
@@ -387,9 +353,7 @@ class TrayManager(QObject):
     def set_vocab_count(self, count: int) -> None:
         self._vocab_count = count
         self._export_vocab_action.setToolTip(tr("vocab_export_tip"))
-        self._export_vocab_action.setText(
-            tr("export_count", count=count) if count > 0 else tr("export")
-        )
+        self._export_vocab_action.setText(tr("export_count", count=count))
 
     def set_enabled(self, enabled: bool) -> None:
         self._menu.setEnabled(enabled)

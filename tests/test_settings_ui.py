@@ -359,7 +359,7 @@ def test_single_save_updates_all_live_services(ctrl, monkeypatch):
     assert ctrl._hotkey_map()["screenshot_ocr"] == "Ctrl+Alt+9"
     tray = ctrl._tray
     assert not tray._floating_action.isChecked() and tray._alt_only_action.isChecked()
-    assert not tray._dbl_translate_action.isChecked() and tray._autostart_action.isChecked()
+    assert not tray._dbl_translate_action.isChecked() and tray.autostart_enabled
     assert tray._hotkey_language == "ja" and tray._ocr_action.text().endswith("Ctrl+Alt+9")
     assert tray.notify.call_args.args[0] == i18n.tr("hotkey_conflict")
 
@@ -415,7 +415,7 @@ def test_failed_save_restores_every_store_and_preview(ctrl, monkeypatch, failure
     else:
         change.assert_called_once()
         assert controller.set_autostart_enabled.call_args_list == [call(True), call(False)]
-    assert ctrl._state.floating_enabled and not ctrl._tray._autostart_action.isChecked()
+    assert ctrl._state.floating_enabled and not ctrl._tray.autostart_enabled
     ctrl._hooks.reload_hotkeys.assert_not_called()
     ctrl._llm.update_config.assert_not_called()
 

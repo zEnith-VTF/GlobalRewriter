@@ -31,6 +31,24 @@ def restore_appearance(qt_application):
 
 
 @pytest.mark.parametrize("mode", ["dark", "light"])
+def test_dictionary_quote_wraps_all_examples_in_one_cell(mode, popup):
+    set_theme(mode)
+    palette = current_palette()
+    simple = "run /rʌn/\nv. 跑步"
+    assert "<table" not in format_output_html(simple, True)
+    entry = simple + "\ne.g. Run <fast> & far.\n跑得快，也跑得远。\n例：Run again.\n再跑一次。"
+    html = format_output_html(entry, True)
+    assert html.count("<table") == html.count("<td ") == html.count("</table>") == 1
+    assert html.count(palette.example_bg) == 1
+    assert f"border-left: 3px solid {palette.accent_border}" in html
+    assert "padding: 7px 10px" in html and "Run &lt;fast&gt; &amp; far." in html
+    assert "再跑一次。" in html.split("</td>")[0]
+    popup.show_cached_result(entry, is_word_lookup=True)
+    assert "Run <fast> & far." in popup._output_view.toPlainText()
+    assert popup._current_output == entry
+
+
+@pytest.mark.parametrize("mode", ["dark", "light"])
 def test_fluent_indicators_are_painted_with_live_palette(qt_application, mode):
     dialog = ThemedDialog()
     box = QCheckBox(dialog)

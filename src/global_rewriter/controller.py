@@ -164,6 +164,7 @@ class AppController(QObject):
             hotkey_language=self._config.hotkeys.output_language,
         )
         self._tray.language_requested.connect(self._on_language_requested)
+        self._tray.quick_input_requested.connect(self.open_quick_input)
         self._tray.screenshot_ocr_requested.connect(self.screenshot_ocr_requested)
         self._tray.set_ocr(self._config.ocr.enabled, self._config.hotkeys.screenshot_ocr)
         self._tray.set_vocab_count(self._dict_store.favorite_count())

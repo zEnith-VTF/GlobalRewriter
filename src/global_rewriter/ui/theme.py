@@ -253,6 +253,7 @@ def build_menu_qss(palette: ThemePalette) -> str:
         border-radius: 8px; padding: 5px; font: 13px "Microsoft YaHei UI", "Segoe UI";
     }}
     QMenu::item {{ padding: 6px 24px 6px 26px; border-radius: 5px; }}
+    QMenu::item:non-exclusive {{ padding-left: 13px; }}
     QMenu::item:selected {{ background: {p.bg_nav_active}; }}
     QMenu::item:disabled {{ color: {p.text_disabled}; }}
     QMenu::separator {{ height: 1px; background: {p.border_subtle}; margin: 4px 8px; }}

@@ -111,7 +111,7 @@ def test_entrypoint_handles_bootstrap_failure_without_printing_exception(log, mo
 
 
 @pytest.mark.parametrize("language", ["zh-CN", "en"])
-def test_error_dialog_points_to_localized_tray_action(monkeypatch, language):
+def test_error_dialog_points_to_localized_settings_action(monkeypatch, language):
     app = QApplication.instance() or QApplication([])
     previous = i18n.language_events.preference
     monkeypatch.setattr(QMessageBox, "critical", Mock())
@@ -120,7 +120,7 @@ def test_error_dialog_points_to_localized_tray_action(monkeypatch, language):
         app.processEvents()
         main._show_error()
         text = QMessageBox.critical.call_args.args[2]
-        assert i18n.tr("export_diagnostics") in text
+        assert i18n.tr("export_safe") in text
     finally:
         i18n.set_language(previous)
 
@@ -204,7 +204,7 @@ def test_missing_log_local_mode_and_bad_metadata(tmp_path, monkeypatch):
     assert "proxy = system" in text and "credential_source = env" in text
 
 
-def test_tray_export_success_cancel_failure_and_translation(tmp_path, monkeypatch, log):
+def test_settings_export_success_cancel_failure_and_translation(tmp_path, monkeypatch, log):
     app = QApplication.instance() or QApplication([])
     previous = i18n.language_events.preference
     monkeypatch.setattr(controller, "is_autostart_enabled", Mock(return_value=False))
@@ -217,25 +217,31 @@ def test_tray_export_success_cancel_failure_and_translation(tmp_path, monkeypatc
     )
     try:
         ctrl._tray.notify = Mock()
-        action = ctrl._tray._export_diagnostics_action
+        def export(dialog):
+            assert dialog.current_page == "about"
+            assert dialog._diagnostics_btn.text() == i18n.tr("export_safe")
+            dialog._diagnostics_btn.click()
+            dialog.reject()
+            return dialog.result()
+
+        monkeypatch.setattr(controller.SettingsDialog, "exec_", export)
         target = tmp_path / "diagnostics.txt"
         select = Mock(return_value=(str(target), ""))
         monkeypatch.setattr(controller.QFileDialog, "getSaveFileName", select)
         for language in ("zh-CN", "en"):
             i18n.set_language(language)
             app.processEvents()
-            assert action.text() == i18n.tr("export_diagnostics")
-            action.trigger()
+            ctrl._on_open_settings("about")
             text = target.read_text(encoding="utf8")
             assert "never-show-this" not in text and "credential_source = keyring" in text
             assert i18n.tr("diagnostics_environment") in text
             ctrl._tray.notify.assert_called_with(controller.APP_NAME, i18n.tr("diagnostics_saved"), is_error=False)
         ctrl._tray.notify.reset_mock()
         select.return_value = ("", "")
-        action.trigger()
+        ctrl._on_open_settings("about")
         ctrl._tray.notify.assert_not_called()
         select.return_value = (str(tmp_path / "unavailable" / "test.txt"), "")
-        action.trigger()
+        ctrl._on_open_settings("about")
         ctrl._tray.notify.assert_called_once_with(controller.APP_NAME, i18n.tr("diagnostics_failed"), is_error=True)
     finally:
         ctrl.shutdown()

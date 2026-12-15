@@ -192,7 +192,7 @@ def test_tray_switch_preserves_completed_popup_and_open_dialogs(ctrl, app):
             assert not settings._online_pronunciation.isChecked()
             ctrl._llm.stream_completion.assert_not_called()
             ctrl._llm.complete_once.assert_not_called()
-        assert menu._pause_action.text() == "Resume"
+        assert menu._pause_action.text() == "Resume selection"
         assert menu._mode_actions["formal"].text() == "Formal English"
         assert "Paused" in menu._tray.toolTip()
         assert popup._status_label.text() == "Read-only"

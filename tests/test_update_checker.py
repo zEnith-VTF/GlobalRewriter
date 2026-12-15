@@ -201,7 +201,7 @@ def test_controller_start_and_open_settings_do_not_check_or_connect(ctrl, app, m
     monkeypatch.setattr(SettingsDialog, "exec_", inspect)
     ctrl._on_open_settings()
     actions = ctrl._tray._menu.actions()
-    assert actions.index(ctrl._tray._update_action) == actions.index(ctrl._tray._export_diagnostics_action) + 1
+    assert actions.index(ctrl._tray._update_action) == actions.index(ctrl._tray._export_vocab_action) + 1
 
 
 def test_single_flight_background_check_and_copy_open(ctrl, app, monkeypatch):

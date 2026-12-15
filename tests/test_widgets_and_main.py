@@ -179,7 +179,7 @@ def test_menu_sync_is_silent_and_preserves_optional_toggle(manager):
     manager.sync_toggles("polish", False, True, True, False)
     assert manager._mode_actions["polish"].isChecked()
     assert not manager._floating_action.isChecked()
-    assert manager._alt_only_action.isChecked() and manager._autostart_action.isChecked()
+    assert manager._alt_only_action.isChecked() and manager.autostart_enabled
     manager.sync_toggles("unknown", True, False, False)
     assert not manager._dbl_translate_action.isChecked()
     change.assert_not_called()
@@ -198,7 +198,7 @@ def test_export_count_and_notifications(manager):
     manager._export_vocab_action.trigger()
     export.assert_called_once_with()
     manager.set_vocab_count(0)
-    assert manager._export_vocab_action.text() == tr("export")
+    assert manager._export_vocab_action.text() == tr("export_count", count=0)
     manager.notify("Example", "Complete")
     manager.notify("Example", "Failed", is_error=True)
     assert manager._tray.showMessage.call_args_list == [
