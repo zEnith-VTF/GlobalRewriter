@@ -12,7 +12,7 @@ from PyQt5.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayo
 from global_rewriter import APP_NAME
 from global_rewriter.i18n import tr
 from global_rewriter.secrets_store import endpoint_origin
-from global_rewriter.ui.theme import ThemePalette, build_dialog_qss, current_palette, theme_events
+from global_rewriter.ui.theme import ThemePalette, build_dialog_qss, current_palette, install_fluent_style, theme_events
 from global_rewriter.win32_dpi import apply_win11_window_style
 
 
@@ -20,6 +20,7 @@ class ThemedDialog(QDialog):
     """Keep the native caption and client area in sync, including while modal."""
 
     def __init__(self, parent=None, *, qss: Callable[[ThemePalette], str] = build_dialog_qss) -> None:
+        install_fluent_style()
         super().__init__(parent)
         self.setWindowFlags((self.windowFlags() & ~Qt.WindowContextHelpButtonHint) | Qt.WindowStaysOnTopHint)
         self._build_qss = qss

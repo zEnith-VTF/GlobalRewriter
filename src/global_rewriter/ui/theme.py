@@ -5,8 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
-from PyQt5.QtGui import QGuiApplication
+from PyQt5.QtCore import QObject, QRectF, Qt, pyqtSignal, pyqtSlot
+from PyQt5.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
+from PyQt5.QtWidgets import QApplication, QProxyStyle, QStyle
 
 try:
     import winreg
@@ -189,6 +190,59 @@ def set_theme(preference: str) -> None:
 
 def current_palette() -> ThemePalette:
     return theme_events.palette
+
+
+class FluentCheckboxStyle(QProxyStyle):
+    """Keep platform metrics and draw the checkbox indicator at the target DPI."""
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element != QStyle.PE_IndicatorCheckBox:
+            return super().drawPrimitive(element, option, painter, widget)
+        palette = current_palette()
+        state = option.state
+        enabled = bool(state & QStyle.State_Enabled)
+        checked = bool(state & (QStyle.State_On | QStyle.State_NoChange))
+        hover = bool(state & QStyle.State_MouseOver)
+        if checked:
+            fill = palette.accent_hover if hover else palette.accent
+            if state & QStyle.State_Sunken:
+                fill = palette.accent_pressed
+            stroke = fill = fill if enabled else palette.text_disabled
+        else:
+            fill = palette.bg_hover if hover and enabled else palette.bg_input if enabled else palette.bg_surface
+            stroke = palette.border_focus if hover else palette.border_strong
+            if not enabled:
+                stroke = palette.border_default
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        box = option.rect
+        size = min(box.width(), box.height(), 16)
+        painter.translate(box.x() + (box.width() - size) / 2, box.y() + (box.height() - size) / 2)
+        painter.scale(size / 16, size / 16)
+        painter.setBrush(QColor(fill))
+        painter.setPen(QPen(QColor(stroke), 1.3))
+        painter.drawRoundedRect(QRectF(1, 1, 14, 14), 3.2, 3.2)
+        if checked:
+            painter.setPen(QPen(QColor(palette.text_on_accent), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setBrush(Qt.NoBrush)
+            path = QPainterPath()
+            if state & QStyle.State_NoChange:
+                path.moveTo(4.5, 8)
+                path.lineTo(11.5, 8)
+            else:
+                path.moveTo(4, 8)
+                path.lineTo(6.8, 10.7)
+                path.lineTo(12, 5.4)
+            painter.drawPath(path)
+        painter.restore()
+
+
+def install_fluent_style() -> None:
+    """Also cover hosts that construct a dialog without running the application bootstrap."""
+    app = QApplication.instance()
+    if app is not None and not hasattr(app, "_fluent_checkbox_style"):
+        app._fluent_checkbox_style = FluentCheckboxStyle()
+        app.setStyle(app._fluent_checkbox_style)
 
 
 def build_menu_qss(palette: ThemePalette) -> str:

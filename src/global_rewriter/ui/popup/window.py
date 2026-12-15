@@ -15,6 +15,7 @@ from global_rewriter.language import (
     target_id, target_label, write_language_id, write_language_label, write_language_options,
 )
 from global_rewriter.prompts import WRITE_TONES
+from global_rewriter.ui.theme import install_fluent_style
 from global_rewriter.win32_dpi import (
     apply_win11_dark_rounded,
     compute_clamped_physical_pos,
@@ -57,6 +58,7 @@ class PopupWindow(QWidget):
         initial_height: int = 320,
         initial_write_lang: str = "same",
     ) -> None:
+        install_fluent_style()
         super().__init__(None)
         self._active_tab = initial_tab if initial_tab in ("translate", "write") else "translate"
         self._is_editable = True
