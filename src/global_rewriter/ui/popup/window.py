@@ -386,6 +386,12 @@ class PopupWindow(QWidget):
     def source_text(self) -> str:
         return self._source_edit.toPlainText()
 
+    def focus_source(self) -> None:
+        if not self.testAttribute(Qt.WA_DontShowOnScreen):
+            self.raise_()
+            self.activateWindow()
+        self._source_edit.setFocus()
+
     def _translate_ocr_controls(self) -> None:
         self._ocr_copy_btn.setText(tr("copied" if self._ocr_feedback.isActive() else "ocr_copy"))
         self._ocr_vision_btn.setText(tr("ocr_retry" if self._ocr_retry else "ocr_again"))

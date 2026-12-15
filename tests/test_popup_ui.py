@@ -8,11 +8,15 @@ from PyQt5.QtGui import QImage, QPainter
 from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QCheckBox, QComboBox, QLabel, QPushButton, QStyle, QStyleOptionButton, QStyleOptionComboBox
 
+from global_rewriter import controller, ocr_flow
 from global_rewriter.config import DEFAULT_TARGET_LANGUAGES
+from global_rewriter.controller import AppController, SelectionContext
 from global_rewriter.i18n import Message, language_events, set_language, tr
+from global_rewriter.ocr_engine import OcrError, OcrResult
 from global_rewriter.ui.dialogs import ThemedDialog
 from global_rewriter.ui.popup import PopupWindow, format_output_html, window
 from global_rewriter.ui.theme import current_palette, install_fluent_style, set_theme, theme_events
+from global_rewriter.win32_input import SelectionGestureEvent
 
 
 @pytest.fixture(autouse=True)
@@ -265,3 +269,187 @@ def test_all_popup_states_fit(popup, qt_application, lang, mode):
         check_popup_geometry(popup)
         assert popup.width() <= 430 and popup.height() <= 320, (state, popup.size())
         assert popup.grab().width() == round(popup.width() * popup.devicePixelRatioF())
+
+
+@pytest.fixture
+def ctrl(qt_application, tmp_path, monkeypatch):
+    monkeypatch.setattr(controller, "is_autostart_enabled", lambda: False)
+    monkeypatch.setattr(controller, "get_cursor_physical_pos", lambda: (123, 321))
+    monkeypatch.setattr(controller, "restore_foreground_window", Mock())
+    monkeypatch.setattr(controller, "play_word_pronunciation_async", Mock())
+    path = tmp_path / "config.toml"
+    path.write_text(
+        'schema_version = 2\n[api]\nbase_url = "http://localhost:11434/v1"\n'
+        '[ui]\nui_language = "zh-CN"\ntheme = "dark"\n', encoding="utf8",
+    )
+    app = AppController(
+        path, tmp_path / "state.json", llm_client=Mock(), clipboard=Mock(), uia_worker=Mock(),
+        start_hooks=False, show_tray=False,
+    )
+    app._llm.stream_completion.return_value = "translated draft"
+    app._tray.is_tray_interaction = Mock(return_value=False)
+    app._popup.setAttribute(Qt.WA_DontShowOnScreen)
+    yield app
+    app.shutdown()
+    settle(qt_application)
+
+
+def wait_for(predicate):
+    for _ in range(400):
+        if predicate():
+            return
+        QTest.qWait(5)
+    assert predicate()
+
+
+@pytest.mark.parametrize("dismiss", ["outside", "escape", "button", "close"])
+def test_pinned_popup_keeps_selection_until_explicit_dismissal(ctrl, dismiss):
+    ctrl.open_quick_input()
+    view = ctrl._popup
+    initial = ctrl._active_selection
+    pins = QSignalSpy(view.pin_toggled)
+    view._pin_btn.click()
+    assert view.is_pinned and view._pin_btn.toolTip() == tr("unpin")
+    assert view._status_label.text() == tr("pinned")
+    ctrl._on_popup_outside_click_main()
+    ctrl._on_selection_gesture_main(SelectionGestureEvent(30, 30, "drag", False))
+    assert not ctrl._selection_timer.isActive()
+    assert view.isVisible() and ctrl._hooks.popup_visible and ctrl._active_selection is initial
+    if dismiss == "outside":
+        view.set_pinned(False)
+        ctrl._on_popup_outside_click_main()
+    elif dismiss == "escape":
+        QTest.keyClick(view._source_edit, Qt.Key_Escape)
+    elif dismiss == "button":
+        view._close_btn.click()
+    else:
+        view.close_popup()
+    assert list(pins) == [[True], [False]]
+    assert not view.is_pinned and not view.isVisible() and not ctrl._hooks.popup_visible
+    assert ctrl._active_selection is None
+    view.open_for_selection("new", False, 20, 20)
+    ctrl._on_popup_outside_click_main()
+    assert not view.isVisible()
+
+
+def test_quick_input_empty_then_offline_audio_favorite_translate_and_write(ctrl, ecdict_packs):
+    ctrl._offline_dict.import_file(ecdict_packs / "ecdict-standard.sqlite.gz")
+    ctrl._popup_cache[("stale",)] = "old"
+    ctrl.open_quick_input()
+    view = ctrl._popup
+    ctx = ctrl._active_selection
+    assert ctx.gesture == "quick_input" and ctx.text == "" and not ctx.is_editable
+    assert (ctx.cursor_phys_x, ctx.cursor_phys_y) == (123, 321)
+    assert not ctrl._popup_cache and view.focusWidget() is view._source_edit
+    assert view._source_panel.isVisible() and not view._source_toggle.isEnabled()
+    assert not view._source_run_btn.isEnabled() and not view._replace_btn.isVisible()
+    view._tab_write_btn.click()
+    view._tab_translate_btn.click()
+    view._source_edit.setPlainText("  ")
+    QTest.keyClick(view._source_edit, Qt.Key_Return, Qt.ControlModifier)
+    assert not ctrl._llm.stream_completion.called and not ctrl._uia.probe_selection.called
+    ctrl._clipboard.copy_selection.assert_not_called()
+    view._source_edit.setPlainText("running")
+    ctrl.open_quick_input()
+    assert view.source_text == "running" and view.focusWidget() is view._source_edit
+    QTest.keyClick(view._source_edit, Qt.Key_Enter, Qt.ControlModifier)
+    assert view._offline_card and view._deep_dive_btn.isVisible() and "run ← running" in view._output_view.toPlainText()
+    ctrl._llm.stream_completion.assert_not_called()
+    view._us_audio_btn.click()
+    assert controller.play_word_pronunciation_async.call_args.args[0] == "run"
+    view._star_btn.click()
+    assert ctrl._dict_store.favorite_count() == 1 and view._is_favorite
+    ctrl._popup_cache[("translate", "en")] = "obsolete"
+    view._source_edit.setPlainText("这是一段新原文。")
+    view._source_run_btn.click()
+    wait_for(lambda: not view._is_streaming)
+    assert ctrl._active_selection.gesture == "quick_input" and ctrl._active_selection.text == "这是一段新原文。"
+    assert ctrl._llm.stream_completion.call_args.kwargs["user_text"] == "这是一段新原文。"
+    assert "obsolete" not in ctrl._popup_cache.values() and not view._offline_card
+    view._tab_write_btn.click()
+    wait_for(lambda: not view._is_streaming)
+    assert ctrl._llm.stream_completion.call_args.kwargs["mode_tag"].startswith("popup:write")
+    view._custom_instruction_edit.setText("Use short sentences")
+    view._source_edit.setPlainText("A second draft")
+    view._instruction_run_btn.click()
+    wait_for(lambda: not view._is_streaming)
+    last = ctrl._llm.stream_completion.call_args.kwargs
+    assert last["user_text"] == "A second draft" and "Use short sentences" in last["system_prompt"]
+    assert not view._replace_btn.isVisible() and view._copy_btn.property("primary")
+    assert ctrl._llm.stream_completion.call_count == 3
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_corrected_ocr_preserves_image_and_vision_retry(ctrl, monkeypatch, failed):
+    original = OcrResult("incorrect line", "windows", "en-US", 8, ("incorrect line",))
+    vision = OcrResult("vision line", "vision", "auto", 15, ("vision line",))
+    recognize = Mock(side_effect=[OcrError("no_text") if failed else original, vision])
+    monkeypatch.setattr(ocr_flow, "recognize_image", recognize)
+    ctrl._ocr_flow._selected(b"synthetic image", 77, 88)
+    view = ctrl._popup
+    wait_for(lambda: view.isVisible() and not view._is_streaming)
+    assert view._source_panel.isVisible() and view._ocr_vision_btn.isVisible()
+    assert view._ocr_copy_btn.isVisible() == (not failed)
+    view.set_pinned(True)
+    ctrl._on_selection_gesture_main(SelectionGestureEvent(1, 2, "drag", False))
+    ctrl._on_popup_outside_click_main()
+    assert view.isVisible() and ctrl._ocr_png_bytes == b"synthetic image"
+    view._source_edit.setPlainText("corrected line")
+    view._ocr_copy_btn.click()
+    ctrl._clipboard.write_text.assert_called_once_with("corrected line", exclude_from_history=False)
+    QTest.keyClick(view._source_edit, Qt.Key_Return, Qt.ControlModifier)
+    wait_for(lambda: not view._is_streaming)
+    ctx = ctrl._active_selection
+    assert ctx.gesture == "ocr" and not ctx.is_editable and (ctx.cursor_phys_x, ctx.cursor_phys_y) == (77, 88)
+    assert view._source_text == ctx.text == "corrected line"
+    assert ctrl._llm.stream_completion.call_args.kwargs["user_text"] == ctx.text
+    assert not view._error_banner.isVisible() and view._ocr_vision_btn.isVisible()
+    assert recognize.call_count == 1 and view._ocr_vision_btn.toolTip() == tr("ocr_share")
+    view._ocr_vision_btn.click()
+    wait_for(lambda: view.isVisible() and not view._is_streaming)
+    assert view._source_text == "vision line" and not view._ocr_vision_btn.isVisible()
+    assert recognize.call_args.args[0] == b"synthetic image" and view.is_pinned
+    view.close_popup()
+    assert ctrl._active_selection is None and ctrl._ocr_png_bytes is None
+
+
+def test_edited_selection_uses_new_request_but_undo_restores_external_text(ctrl):
+    view = ctrl._popup
+    ctrl._active_selection = SelectionContext("initial", 11, 22, "editor.exe", True, 33, 44)
+    view.open_for_selection("initial", True, 33, 44)
+    view._source_toggle.click()
+    for text in ("first edit", "second edit"):
+        old_request = ctrl._popup_req_id
+        view._source_edit.setPlainText(text)
+        view._source_run_btn.click()
+        ctrl._on_stream_chunk_main(old_request, "stale")
+        wait_for(lambda: not view._is_streaming)
+        assert view._current_output == "translated draft"
+        assert ctrl._llm.stream_completion.call_args.kwargs["user_text"] == text
+    assert ctrl._active_selection.process_name == "editor.exe" and ctrl._active_selection.root_hwnd == 22
+    assert view._replace_btn.isVisible() and view._replace_btn.isEnabled()
+    view._replace_btn.click()
+    wait_for(lambda: ctrl._last_undo is not None)
+    assert ctrl._last_undo.original_text == "initial" and ctrl._last_undo.replaced_text == "translated draft"
+    ctrl._uia.verify_selection_intact.assert_called_once_with(22)
+    controller.restore_foreground_window.assert_called_once_with(22)
+
+
+def test_error_actions_open_model_settings_and_theme_changes_do_not_regenerate(ctrl, monkeypatch):
+    pages = []
+
+    def inspect(dialog):
+        pages.append(dialog.current_page)
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(controller.SettingsDialog, "exec_", inspect)
+    ctrl.open_quick_input()
+    view = ctrl._popup
+    for offline in (False, True):
+        view.set_offline_card(offline)
+        view.show_error(Message("missing_key"), True)
+        view._error_key_btn.click()
+        set_theme("light" if offline else "dark")
+    assert pages == ["model", "model"]
+    ctrl._llm.stream_completion.assert_not_called()

@@ -131,7 +131,10 @@ class AppController(QObject):
             paste_shortcut=lambda: send_ctrl_v(),
             undo_shortcut=lambda: send_ctrl_z(),
         )
-        self._popup_flow = PopupFlow(pronounce=lambda *a, **kw: play_word_pronunciation_async(*a, **kw))
+        self._popup_flow = PopupFlow(
+            pronounce=lambda *a, **kw: play_word_pronunciation_async(*a, **kw),
+            cursor_pos=lambda: get_cursor_physical_pos(),
+        )
 
         # Connect thread-safe signals
         self._sig_selection_gesture.connect(self._on_selection_gesture_main)
@@ -314,7 +317,7 @@ class AppController(QObject):
     # Keep Qt receivers on the controller, including queued signals from workers.
 
     def _on_selection_gesture_main(self, event: SelectionGestureEvent) -> None:
-        if self._ocr_flow.selecting:
+        if self._ocr_flow.selecting or (self._popup.isVisible() and self._popup.is_pinned):
             return
         if self._ocr_png_bytes is not None:
             self._ocr_flow.cancel()
@@ -342,6 +345,18 @@ class AppController(QObject):
 
     def _on_floating_icon_clicked(self) -> None:
         self._popup_flow.open_from_icon(self)
+
+    def open_quick_input(self) -> None:
+        """Open the scratchpad without probing the foreground window or clipboard."""
+        self._popup_flow.open_quick_input(self)
+
+    def _on_source_submitted(self, text: str) -> None:
+        self._popup_flow.submit_source(self, text)
+
+    def _on_pin_toggled(self, pinned: bool) -> None:
+        if pinned:
+            # Invalidate any probe already queued for an outside selection.
+            self._selection_flow.dismiss(self, "pin")
 
     def _cancel_popup_stream(self) -> None:
         self._popup_flow.cancel_stream(self)

@@ -102,7 +102,8 @@ class OcrFlow(QObject):
     def copy_original(self) -> None:
         app = self.app
         ctx = app._active_selection
-        if ctx and ctx.gesture == "ocr" and app._popup_flow.copy_text(app, ctx.text):
+        text = app._popup.source_text
+        if ctx and ctx.gesture == "ocr" and text.strip() and app._popup_flow.copy_text(app, text):
             app._popup.show_ocr_copied()
 
     def retry_with_vision(self) -> None:
@@ -156,17 +157,19 @@ class OcrFlow(QObject):
             if result.code == "cancelled":
                 self.cancel()
                 return
-            self._windows = offline or self._windows
-            ctx = app._active_selection
+            self._windows = offline
+            # A failed offline pass can still be corrected manually in the source editor.
+            ctx = app._active_selection or SelectionContext("", 0, 0, "", False, x, y, gesture="ocr")
+            app._active_selection = ctx
             app._popup.set_active_tab("translate")
             app._popup.set_offline_card(False)
-            app._popup.set_ocr_actions(copy=bool(ctx), vision=self._windows)
-            app._popup.open_for_selection(ctx.text if ctx else "", False, x, y, ocr=True)
+            app._popup.set_ocr_actions(copy=bool(ctx.text), vision=self._windows and app._ocr_png_bytes is not None)
+            app._popup.open_for_selection(ctx.text, False, x, y, ocr=True)
             app._popup.show_error(result.user_message, show_key_button=result.code in ("missing_key", "auth"))
             app._hooks.popup_visible = True
             return
         self._windows = result.engine == "windows"
         ctx = SelectionContext(result.text, 0, 0, "", False, x, y, gesture="ocr")
         app._active_selection = ctx
-        app._popup.set_ocr_actions(copy=True, vision=self._windows)
+        app._popup.set_ocr_actions(copy=True, vision=self._windows and app._ocr_png_bytes is not None)
         app._popup_flow.open_translation(app, ctx)

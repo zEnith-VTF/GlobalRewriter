@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +20,7 @@ from global_rewriter.lemmatizer import LemmaResult, lemmatize_english_word
 from global_rewriter.llm_client import LLMError, is_loopback_url
 from global_rewriter.prompts import build_translate_prompt, build_write_prompt
 from global_rewriter.selection_flow import SelectionContext
+from global_rewriter.win32_input import get_cursor_physical_pos
 
 if TYPE_CHECKING:
     from global_rewriter.controller import AppController
@@ -31,6 +32,7 @@ class PopupFlow:
     """Keep live request, cancellation and cache state on the GUI controller."""
 
     pronounce: Callable[..., None]
+    cursor_pos: Callable[[], tuple[int, int]] = get_cursor_physical_pos
 
     def setup(self, app: AppController, window: type[PopupWindow]) -> None:
         app._popup_req_id = 0
@@ -51,9 +53,11 @@ class PopupFlow:
             initial_height=app._state.popup_height,
         )
         app._popup.request_generation.connect(app._on_popup_request_generation)
+        app._popup.source_submitted.connect(app._on_source_submitted)
+        app._popup.pin_toggled.connect(app._on_pin_toggled)
         app._popup.replace_requested.connect(app._on_popup_replace)
         app._popup.copy_requested.connect(app._on_popup_copy)
-        app._popup.configure_key_requested.connect(app._on_set_api_key)
+        app._popup.configure_key_requested.connect(app._on_open_settings)
         app._popup.open_settings_requested.connect(app._on_open_settings)
         app._popup.pronounce_requested.connect(app._on_pronounce_word)
         app._popup.deep_dive_requested.connect(app._on_deep_dive)
@@ -113,8 +117,39 @@ class PopupFlow:
             force_refresh=False,
         )
 
+    def open_quick_input(self, app: AppController) -> None:
+        ctx = app._active_selection
+        if app._popup.isVisible() and ctx and ctx.gesture == "quick_input":
+            app._popup.focus_source()
+            return
+        app._ocr_flow.cancel()
+        app._selection_flow.dismiss(app, "quick_input")
+        self.cancel_stream(app)
+        app._popup_cache.clear()
+        app._last_popup_had_key_error = False
+        app._word_result = app._offline_entry = None
+        x, y = self.cursor_pos()
+        app._active_selection = SelectionContext("", 0, 0, "", False, x, y, gesture="quick_input")
+        app._popup.set_active_tab("translate")
+        app._popup.open_for_selection("", False, x, y, quick_input=True)
+        app._hooks.popup_visible = True
+
+    def submit_source(self, app: AppController, text: str) -> None:
+        ctx = app._active_selection
+        if ctx is None or not text.strip() or not app._popup.isVisible():
+            return
+        original = ctx.original_text
+        if ctx.is_editable and original is None:
+            original = ctx.text
+        app._active_selection = replace(ctx, text=text, original_text=original)
+        app._popup_cache.clear()
+        app._start_popup_generation(
+            app._popup.active_tab, app._popup.current_target_language, app._popup.current_write_tone,
+            force_refresh=True, prefer_word_lookup=ctx.gesture != "ocr",
+        )
+
     def outside_click(self, app: AppController) -> None:
-        if app._tray.is_tray_interaction():
+        if app._popup.is_pinned or app._tray.is_tray_interaction():
             return
         # Close open popup cleanly on outside click WITHOUT canceling
         # any new drag-selection that started with that outside click!
@@ -139,7 +174,7 @@ class PopupFlow:
         prefer_word_lookup: bool = False,
     ) -> None:
         ctx = app._active_selection
-        if ctx is None:
+        if ctx is None or not ctx.text.strip():
             return
 
         # Persist last used tab and dropdown options
@@ -159,7 +194,7 @@ class PopupFlow:
         if changed:
             save_state(app._state, app._state_path)
 
-        use_word_lookup = prefer_word_lookup or ctx.gesture == "ocr" or (
+        use_word_lookup = prefer_word_lookup or ctx.gesture in ("ocr", "quick_input") or (
             ctx.gesture == "double_click"
             and not ctx.is_editable
             and ctx.process_name in app._config.floating_icon.double_click_translate_processes
@@ -334,6 +369,9 @@ class PopupFlow:
     def close(self, app: AppController) -> None:
         app._hooks.popup_visible = False
         app._cancel_popup_stream()
+        if app._active_selection and app._active_selection.gesture == "quick_input":
+            app._active_selection = None
+            app._popup_cache.clear()
 
     def resize(self, app: AppController, width: int, height: int) -> None:
         if (width, height) != (app._state.popup_width, app._state.popup_height):

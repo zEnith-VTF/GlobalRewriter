@@ -34,6 +34,8 @@ class SelectionContext:
     anchor_left_x: int | None = None
     anchor_top_y: int | None = None
     gesture: str = "drag"
+    # Editing the popup source changes generation input, not the text in the originating app.
+    original_text: str | None = None
 
 
 def should_auto_open_translate(
