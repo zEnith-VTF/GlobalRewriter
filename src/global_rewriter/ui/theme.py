@@ -367,11 +367,66 @@ def build_settings_qss(palette: ThemePalette) -> str:
 def build_popup_qss(palette: ThemePalette) -> str:
     p = palette
     return build_dialog_qss(p) + f"""
-    QWidget#PopupRoot {{ border: 1px solid {p.border_subtle}; border-radius: 10px; }}
-    QFrame#TabContainer {{ background: {p.bg_surface}; border-radius: 8px; }}
+    QWidget#PopupRoot {{ background: {p.bg_base}; border: 1px solid {p.border_subtle}; border-radius: 10px; }}
+    QFrame#TabContainer {{ background: {p.bg_elevated}; border: 1px solid {p.border_subtle}; border-radius: 9px; }}
+    QPushButton {{ font-size: 12px; padding: 5px 9px; min-height: 17px; }}
+    QPushButton#SegTabBtn, QPushButton#SourceToggle, QPushButton#PinBtn, QPushButton#SettingsBtn,
+    QPushButton#CloseBtn, QPushButton#StarBtn, QPushButton#RegenBtn {{
+        background: transparent; border: 1px solid transparent; color: {p.text_secondary}; padding: 3px 6px;
+    }}
+    QPushButton#SegTabBtn:hover, QPushButton#SourceToggle:hover, QPushButton#PinBtn:hover,
+    QPushButton#SettingsBtn:hover, QPushButton#StarBtn:hover, QPushButton#RegenBtn:hover {{
+        background: {p.bg_hover}; color: {p.text_primary};
+    }}
+    QPushButton#PinBtn, QPushButton#SettingsBtn, QPushButton#CloseBtn, QPushButton#StarBtn {{
+        padding: 3px; min-width: 18px; min-height: 18px;
+    }}
+    QPushButton#CloseBtn:hover {{ background: {p.danger_bg}; }}
+    QPushButton#PinBtn:checked, QPushButton#DiffBtn:checked {{
+        background: {p.accent_subtle}; color: {p.pos_fg}; border-color: {p.accent_border};
+    }}
+    QPushButton#SegTabBtn {{ padding: 3px 4px; }}
+    QPushButton#SourceToggle {{ padding: 3px 1px; color: {p.text_muted}; }}
+    QPushButton#SourceToggle:checked {{ color: {p.pos_fg}; }}
     QPushButton#SegTabBtn[active="true"] {{ background: {p.accent}; color: {p.text_on_accent}; }}
-    QLabel#DirectionHint, QLabel#StatusHint {{ color: {p.text_muted}; }}
-    QFrame#ErrorBanner {{ background: {p.danger_bg}; border: 1px solid {p.danger_border}; }}
+    QLabel#ContextBadge {{
+        color: {p.pos_fg}; background: {p.accent_subtle}; border-radius: 5px; padding: 3px 6px; font-size: 11px;
+    }}
+    QLabel#StatusHint, QLabel#SourceTitle {{ color: {p.text_muted}; font-size: 11px; }}
+    QComboBox, QLineEdit#CustomInstructionInput {{
+        background: {p.bg_surface}; padding: 4px 8px; min-height: 18px; font-size: 12px;
+    }}
+    QComboBox {{ padding-right: 4px; }}
+    QComboBox::down-arrow {{ image: none; border: none; }}
+    QComboBox:hover, QLineEdit#CustomInstructionInput:focus {{ border-color: {p.border_focus}; }}
+    QPushButton#MiniPillBtn, QPushButton#DeepDiveBtn {{ padding: 4px; }}
+    QPushButton#DiffBtn {{ padding: 4px 7px; }}
+    QPushButton#DeepDiveBtn, QPushButton#InstructionRunBtn {{
+        color: {p.pos_fg}; background: {p.accent_subtle}; border-color: {p.accent_border};
+    }}
+    QPushButton#DeepDiveBtn:hover, QPushButton#InstructionRunBtn:hover {{ background: {p.bg_nav_active}; }}
+    QPushButton#InstructionRunBtn {{ padding: 4px 8px; }}
+    QFrame#SourcePanel {{ background: {p.bg_surface}; border: 1px solid {p.border_default}; border-radius: 8px; }}
+    QPlainTextEdit#SourceEdit {{
+        background: transparent; border: none; color: {p.text_primary}; padding: 0; font-size: 13px;
+        min-height: 42px; max-height: 42px;
+    }}
+    QPushButton#SourceAction, QPushButton#SourceRunBtn {{ padding: 2px 6px; font-size: 11px; min-height: 16px; }}
+    QPushButton#SourceAction {{ background: transparent; color: {p.pos_fg}; border-color: transparent; }}
+    QPushButton#SourceAction:hover {{ background: {p.bg_hover}; }}
+    QTextEdit#OutputView {{
+        background: {p.bg_card}; border: 1px solid {p.border_subtle}; border-radius: 9px;
+        padding: 8px 10px; font-size: 15px; min-height: 36px; color: {p.text_primary};
+    }}
+    QFrame#ErrorBanner {{ background: {p.danger_bg}; border: 1px solid {p.danger_border}; border-radius: 8px; }}
     QLabel#ErrorText {{ color: {p.danger}; }}
-    QPushButton#StarBtn:checked {{ color: {p.star_active}; }}
+    QPushButton#CopyBtn[primary="true"], QPushButton#SourceRunBtn {{
+        background: {p.accent}; color: {p.text_on_accent}; border-color: {p.accent_border}; font-weight: 600;
+    }}
+    QPushButton#CopyBtn[primary="true"]:hover, QPushButton#SourceRunBtn:hover {{ background: {p.accent_hover}; }}
+    QPushButton#CopyBtn[primary="true"]:pressed, QPushButton#SourceRunBtn:pressed {{ background: {p.accent_pressed}; }}
+    QPushButton#CopyBtn[primary="true"]:disabled, QPushButton#SourceRunBtn:disabled,
+    QPushButton#InstructionRunBtn:disabled, QPushButton#RegenBtn:disabled {{
+        background: {p.bg_surface}; color: {p.text_disabled}; border-color: {p.border_subtle};
+    }}
     """

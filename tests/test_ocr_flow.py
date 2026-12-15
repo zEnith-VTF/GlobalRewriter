@@ -148,7 +148,7 @@ def test_hotkey_to_real_offline_dictionary_and_controls(ctrl, app, monkeypatch, 
     ctrl._llm.stream_completion.assert_called_once()
     popup.close()
     assert ctrl._ocr_png_bytes is None and ctrl._active_selection is None
-    assert popup._ocr_row.isHidden()
+    assert popup._source_panel.isHidden()
 
 
 def test_ocr_sentence_stream_write_and_vision_refresh(ctrl, app, monkeypatch):
@@ -177,7 +177,7 @@ def test_ocr_sentence_stream_write_and_vision_refresh(ctrl, app, monkeypatch):
     ctrl._on_selection_gesture_main(SelectionGestureEvent(80, 100, "drag", False))
     assert ctrl._ocr_png_bytes is None and not popup.isVisible()
     popup.open_for_selection("ordinary text", False, 30, 40)
-    assert not popup._ocr_row.isVisible()
+    assert not popup._source_panel.isVisible()
 
 
 @pytest.mark.parametrize("code", ["no_text", "no_language_pack", "engine_unavailable"])

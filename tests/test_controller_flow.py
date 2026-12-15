@@ -447,7 +447,9 @@ def test_format_output_html_escaping_and_hierarchy() -> None:
     )
     assert "font-size: 20px" in dict_html
     assert "font-size: 17px" in dict_html
-    assert "#6EA1FF" in dict_html
+    from global_rewriter.ui.theme import current_palette
+
+    assert current_palette().pos_fg in dict_html
     assert "全部的；整个的" in dict_html
     assert "She spent the entire day reading." in dict_html
 

@@ -6,6 +6,7 @@ import html
 import re
 
 from global_rewriter.diff_view import render_inline_diff_html
+from global_rewriter.ui.theme import current_palette
 
 from .styles import OUTPUT_FONT_STACK
 
@@ -15,12 +16,13 @@ _EXAMPLE_PREFIX_RE = re.compile(r"^(例[：:]|e\.g\.[：:]?)\s*(.*)$", re.IGNORE
 
 
 def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
-    """Format plain LLM output into clean, high-legibility dark-mode HTML.
+    """Format plain LLM output into theme-aware rich text.
 
     In dictionary word-lookup mode, highlights the headword (21px bold) and core Chinese
     definitions (17px bright medium) while keeping phonetics and examples understated.
     In regular translation/writing mode, renders crisp 15px body text with airy line height.
     """
+    palette = current_palette()
     font_stack = OUTPUT_FONT_STACK
     if not raw_text:
         return ""
@@ -31,7 +33,7 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
         body = "<br/>".join(paragraphs)
         return (
             f'<div style="font-family: {font_stack}; font-size: 15px; '
-            f'line-height: 145%; color: #F4F5F7;">{body}</div>'
+            f'line-height: 145%; color: {palette.text_primary};">{body}</div>'
         )
 
     lines = raw_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -53,14 +55,14 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
                 ipa = html.escape(m_hw.group(2))
                 blocks.append(
                     f'<p style="margin: 0 0 8px 0;">'
-                    f'<span style="font-size: 20px; font-weight: 700; color: #FFFFFF;">{word}</span>'
+                    f'<span style="font-size: 20px; font-weight: 700; color: {palette.headword_fg};">{word}</span>'
                     f'&nbsp;&nbsp;&nbsp;'
-                    f'<span style="font-size: 12px; color: #9BA0AA;">{ipa}</span></p>'
+                    f'<span style="font-size: 12px; color: {palette.ipa_fg};">{ipa}</span></p>'
                 )
             else:
                 blocks.append(
                     f'<p style="margin: 0 0 8px 0; font-size: 20px; font-weight: 700; '
-                    f'color: #FFFFFF;">{html.escape(stripped)}</p>'
+                    f'color: {palette.headword_fg};">{html.escape(stripped)}</p>'
                 )
             continue
 
@@ -73,15 +75,17 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
                 prefix += " "
             rest = html.escape(m_ex.group(2))
             blocks.append(
-                f'<p style="margin: 10px 0 2px 0; font-size: 13px; line-height: 135%; color: #BCC1CB;">'
-                f'<span style="color: #7E8490;">{prefix}</span>{rest}</p>'
+                f'<p style="margin: 10px 0 2px 0; font-size: 13px; line-height: 135%; '
+                f'background-color: {palette.example_bg}; color: {palette.example_fg};">'
+                f'<span style="color: {palette.example_sub_fg};">{prefix}</span>{rest}</p>'
             )
             continue
 
         if in_examples:
             blocks.append(
                 f'<p style="margin: 0 0 2px 0; font-size: 12.5px; line-height: 135%; '
-                f'color: #9197A3;">{html.escape(stripped)}</p>'
+                f'background-color: {palette.example_bg}; color: {palette.example_sub_fg};">'
+                f'{html.escape(stripped)}</p>'
             )
             continue
 
@@ -91,15 +95,16 @@ def format_output_html(raw_text: str, is_word_lookup: bool = False) -> str:
             pos = html.escape(m_pos.group(1))
             meaning = html.escape(m_pos.group(2))
             blocks.append(
-                f'<p style="margin: 0 0 4px 0; font-size: 17px; line-height: 138%; color: #F8FAFC;">'
-                f'<span style="font-size: 14.5px; color: #6EA1FF; font-weight: 600; '
+                f'<p style="margin: 0 0 4px 0; font-size: 17px; line-height: 138%; '
+                f'color: {palette.text_primary};">'
+                f'<span style="font-size: 14.5px; color: {palette.pos_fg}; font-weight: 600; '
                 f'font-style: italic;">{pos}</span>&nbsp;&nbsp;'
                 f'<span style="font-weight: 500;">{meaning}</span></p>'
             )
         else:
             blocks.append(
                 f'<p style="margin: 0 0 4px 0; font-size: 16.5px; line-height: 138%; '
-                f'color: #F8FAFC; font-weight: 500;">{html.escape(stripped)}</p>'
+                f'color: {palette.text_primary}; font-weight: 500;">{html.escape(stripped)}</p>'
             )
 
     return f'<div style="font-family: {font_stack};">{"".join(blocks)}</div>'

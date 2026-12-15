@@ -260,7 +260,7 @@ def test_stream_switch_and_cache_are_bound_to_request_language(ctrl, app):
         assert popup._current_output == "apple" and popup._is_streaming
         assert popup._is_word_lookup and popup._is_favorite
         assert popup._star_btn.toolTip() == "Remove from vocabulary"
-        assert popup._direction_badge.text() == "EN → ZH"
+        assert popup._context_badge.text() == "EN → ZH"
         assert ctrl._llm.stream_completion.call_count == 1
     finally:
         release.set()
@@ -270,7 +270,7 @@ def test_stream_switch_and_cache_are_bound_to_request_language(ctrl, app):
     lookup()
     wait_until(app, lambda: not popup._is_streaming)
     assert "A fruit" in ctrl._dict_store.get_cached("apple", "en")
-    assert popup._direction_badge.text() == "EN → EN"
+    assert popup._context_badge.text() == "EN → EN"
     assert "e.g. Eat an apple." in popup._output_view.toPlainText()
     settle(app)
     check_widths(popup)
@@ -339,7 +339,7 @@ def test_write_toolbar_fits_default_width_with_all_languages(app, language):
                 assert popup.width() <= 430 and popup.minimumWidth() <= 430
                 assert popup.height() <= 320
         popup.set_active_tab("translate")
-        assert not combo.isVisible() and not popup._write_hint_badge.isVisible()
+        assert not combo.isVisible() and popup._context_badge.isVisible()
     finally:
         popup.close()
 
@@ -353,15 +353,15 @@ def test_write_language_switch_translates_labels_without_resending(ctrl, app):
     assert combo.currentText() == "同语言润色"
     i18n.set_language("en")
     settle(app)
-    assert combo.currentText() == "Match source" and popup._write_hint_badge.text() == i18n.tr("write_same")
+    assert combo.currentText() == "Match source" and popup._context_badge.text() == i18n.tr("write_same")
     assert popup.current_write_language == "same"
     ctrl._llm.stream_completion.assert_called_once()
     combo.setCurrentIndex(combo.findData("zh-CN"))
     wait_until(app, lambda: not popup._is_streaming)
-    assert combo.currentText() == "Simplified Chinese" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    assert combo.currentText() == "Simplified Chinese" and popup._context_badge.text() == i18n.tr("write_target")
     i18n.set_language("zh-CN")
     settle(app)
-    assert combo.currentText() == "简体中文" and popup._write_hint_badge.text() == i18n.tr("write_target")
+    assert combo.currentText() == "简体中文" and popup._context_badge.text() == i18n.tr("write_target")
     assert popup._current_output == "Edited." and ctrl._llm.stream_completion.call_count == 2
     assert popup.current_target_language == "auto" and popup.current_write_language == "zh-CN"
     check_widths(popup)

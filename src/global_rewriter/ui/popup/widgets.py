@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import math
 
-from PyQt5.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer
+from PyQt5.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PyQt5.QtWidgets import QComboBox, QWidget
+from PyQt5.QtWidgets import QComboBox, QPlainTextEdit, QWidget
+
+from global_rewriter.ui.theme import current_palette
 
 
 # --- Crisp Programmatic Vector Icons (HiDPI 2x pixmaps, zero external image assets) ---
 
-def _make_vector_icon(draw_fn, size: int = 16, color: str = "#E8EAED") -> QIcon:
+def _make_vector_icon(draw_fn, size: int = 16, color: str | None = None) -> QIcon:
     scale = 2
     px = size * scale
     pm = QPixmap(px, px)
@@ -19,7 +21,7 @@ def _make_vector_icon(draw_fn, size: int = 16, color: str = "#E8EAED") -> QIcon:
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing, True)
     p.scale(scale, scale)
-    draw_fn(p, size, QColor(color))
+    draw_fn(p, size, QColor(color or current_palette().text_secondary))
     p.end()
     pm.setDevicePixelRatio(scale)
     return QIcon(pm)
@@ -179,14 +181,72 @@ def _draw_diff_icon(p: QPainter, s: int, c: QColor) -> None:
     p.drawLine(QPointF(11.4, 3.4), QPointF(4.6, 12.6))
 
 
+def _draw_pin_icon(p: QPainter, s: int, c: QColor) -> None:
+    p.setPen(QPen(c, 1.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.translate(s / 2, s / 2)
+    p.rotate(35)
+    path = QPainterPath(QPointF(-3.5, -6))
+    for x, y in ((3.5, -6), (2.5, -5), (2.5, -1), (5, 1.5), (-5, 1.5), (-2.5, -1), (-2.5, -5)):
+        path.lineTo(x, y)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.drawLine(QPointF(0, 1.5), QPointF(0, 7))
+
+
+def _draw_return_icon(p: QPainter, s: int, c: QColor) -> None:
+    p.setPen(QPen(c, 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    path = QPainterPath(QPointF(13, 3))
+    path.lineTo(13, 9)
+    path.lineTo(3, 9)
+    path.moveTo(6.5, 5.5)
+    path.lineTo(3, 9)
+    path.lineTo(6.5, 12.5)
+    p.drawPath(path)
+
+
+def _draw_spark_icon(p: QPainter, s: int, c: QColor) -> None:
+    p.setBrush(c)
+    p.setPen(Qt.NoPen)
+    for x, y, r in ((6, 8, 5.5), (11.5, 3, 2.5)):
+        path = QPainterPath(QPointF(x, y - r))
+        for dx, dy in ((r, 0), (0, r), (-r, 0), (0, -r)):
+            path.quadTo(x, y, x + dx, y + dy)
+        p.drawPath(path)
+
+
+class SourceEdit(QPlainTextEdit):
+    submitted = pyqtSignal()
+
+    @staticmethod
+    def _is_submit(event) -> bool:
+        return event.key() in (Qt.Key_Return, Qt.Key_Enter) and bool(event.modifiers() & Qt.ControlModifier)
+
+    def event(self, event):
+        # The source editor takes precedence over the popup's Ctrl+Enter replace shortcut.
+        if event.type() == QEvent.ShortcutOverride and self._is_submit(event):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event):
+        if self._is_submit(event):
+            if not event.isAutoRepeat():
+                self.submitted.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class _ChevronComboBox(QComboBox):
-    """Neutral dark dropdown with crisp anti-aliased chevron."""
+    """Compact dropdown with a palette-aware chevron."""
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        pen = QPen(QColor("#D0D3D9"), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        palette = current_palette()
+        color = palette.text_secondary if self.isEnabled() else palette.text_disabled
+        pen = QPen(QColor(color), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         p.setPen(pen)
         cx = self.width() - 14.0
         cy = self.height() / 2.0 + 0.5
@@ -229,12 +289,14 @@ class _DotSpinnerWidget(QWidget):
         p.setPen(Qt.NoPen)
         cx, cy = self.width() / 2.0, self.height() / 2.0
         orbit = 9.5
+        color = QColor(current_palette().pos_fg)
         for i in range(8):
             ang = (i / 8.0) * 2.0 * math.pi - math.pi / 2.0
             dist = (self._step - i) % 8
             alpha = max(40, 240 - dist * 28)
             radius = 1.9 if dist <= 1 else 1.5
-            p.setBrush(QColor(235, 237, 240, alpha))
+            color.setAlpha(alpha)
+            p.setBrush(color)
             p.drawEllipse(
                 QPointF(cx + math.cos(ang) * orbit, cy + math.sin(ang) * orbit),
                 radius,
@@ -259,7 +321,7 @@ class _DotResizeGrip(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#6E7178"))
+        p.setBrush(QColor(current_palette().scrollbar_hover))
         # 3-2-1 diagonal dots in bottom-right corner
         coords = (
             (12, 4),
@@ -286,8 +348,8 @@ class _DotResizeGrip(QWidget):
             event.accept()
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._dragging:
+        if self._dragging and event.button() == Qt.LeftButton:
             self._dragging = False
-            if hasattr(self._target, "size_changed"):
+            if self._start_size != self._target.size():
                 self._target.size_changed.emit(self._target.width(), self._target.height())
             event.accept()

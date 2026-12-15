@@ -49,6 +49,6 @@ def render_inline_diff_html(original: str, revised: str) -> str:
 
     return (
         f'<div style="font-family: {font_stack}; font-size: 15px; '
-        f'line-height: 150%; color: {palette.text_primary}; background-color: {palette.bg_base};">'
+        f'line-height: 150%; color: {palette.text_primary}; background-color: {palette.bg_card};">'
         f'{"".join(parts)}</div>'
     )
