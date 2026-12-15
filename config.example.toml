@@ -38,6 +38,8 @@ vision_model = ""
 auto_fallback_to_vision = false
 
 [ui]
+# "auto" follows the Windows app theme. Choose "dark" or "light" to override it.
+theme = "auto"
 # "auto" follows the Windows UI language. Use "zh-CN" for Simplified Chinese or "en" for English.
 ui_language = "auto"
 # "auto" follows the interface. Use "zh-CN" or "en" to pin the definition language.

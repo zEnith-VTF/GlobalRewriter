@@ -167,7 +167,7 @@ def test_english_template_and_english_config_comments():
     text = (Path(__file__).resolve().parents[1] / "config.example.toml").read_text(encoding="utf-8")
     assert all(line.isascii() for line in text.splitlines() if line.startswith("#"))
     data = tomllib.loads(text)
-    assert data["ui"] == {"ui_language": "auto", "dictionary_language": "auto"}
+    assert data["ui"] == {"ui_language": "auto", "dictionary_language": "auto", "theme": "auto"}
     prompt = data["prompts"]["word_lookup_en"]
     assert prompt == PromptsConfig().word_lookup_en
     assert "UK /" in prompt and "US /" in prompt and "e.g." in prompt

@@ -533,6 +533,31 @@ def test_persistent_dict_cache_and_favorite_toggle(qapp, tmp_path: Path, monkeyp
         ctrl2.shutdown()
 
 
+def test_theme_follows_startup_and_reload(qapp, tmp_path: Path, monkeypatch) -> None:
+    from global_rewriter.config import update_ui_settings_in_config
+    from global_rewriter.ui.theme import current_palette, set_theme, theme_events
+
+    path = tmp_path / "config.toml"
+    previous = theme_events.preference
+    update_ui_settings_in_config(config_path=path, theme="light")
+    monkeypatch.setattr("global_rewriter.controller.get_api_key", lambda url: (None, "none"))
+    ctrl = AppController(
+        config_path=path, state_path=tmp_path / "state.json", start_hooks=False, show_tray=False,
+        llm_client=MagicMock(), clipboard=MagicMock(), uia_worker=MagicMock(),
+    )
+    try:
+        assert current_palette().name == ctrl._config.ui.theme == "light"
+        assert current_palette().bg_elevated in ctrl._tray._menu.styleSheet()
+        update_ui_settings_in_config(config_path=path, theme="dark")
+        ctrl._tray.reload_config_requested.emit()
+        assert current_palette().name == ctrl._config.ui.theme == "dark"
+        assert current_palette().bg_elevated in ctrl._tray._menu.styleSheet()
+        ctrl._llm.update_config.assert_not_called()
+    finally:
+        ctrl.shutdown()
+        set_theme(previous)
+
+
 def test_pronunciation_follows_settings_save_and_reload(qapp, tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "config.toml"
     play = MagicMock()

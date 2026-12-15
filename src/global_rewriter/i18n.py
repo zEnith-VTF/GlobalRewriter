@@ -10,6 +10,10 @@ LANGUAGES = ("auto", "zh-CN", "en")
 # Each entry contains the Simplified Chinese and English versions together.
 _COPY = {
     "system": ("跟随系统", "System default"),
+    "theme": ("主题外观", "Appearance"),
+    "theme_auto": ("跟随系统", "System default"),
+    "theme_dark": ("深色", "Dark"),
+    "theme_light": ("浅色", "Light"),
     "follow": ("跟随界面语言", "Match interface"),
     "zh-CN": ("简体中文", "Simplified Chinese"),
     "en": ("英语", "English"),

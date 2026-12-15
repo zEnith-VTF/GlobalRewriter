@@ -9,7 +9,7 @@ import re
 import shutil
 import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,7 @@ from global_rewriter.migrations import (
     state_bytes,
 )
 from global_rewriter import APP_NAME
+from global_rewriter.ui.theme import THEMES
 
 logger = logging.getLogger("global_rewriter.config")
 
@@ -214,6 +215,7 @@ class TranslationConfig:
 class UiConfig:
     ui_language: str = "auto"
     dictionary_language: str = "auto"
+    theme: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -268,6 +270,7 @@ class UiState:
     schema_version: int = CURRENT_CONFIG_SCHEMA_VERSION
     legacy_key_slot: str = ""  # First configured remote slot or "done". Never the credential.
     last_write_lang: str = "same"
+    onboarding_completed: bool = False
 
 
 def get_app_data_dir() -> Path:
@@ -308,6 +311,7 @@ def _render_fallback_toml() -> str:
         "# GlobalRewriter settings. Never store API keys here.\n"
         f"schema_version = {CURRENT_CONFIG_SCHEMA_VERSION}\n\n"
         "[ui]\n"
+        'theme = "auto"\n'
         'ui_language = "auto"\n'
         'dictionary_language = "auto"\n\n'
         "[dictionary]\n"
@@ -418,6 +422,10 @@ def _language_option(value: Any) -> str:
     return value if value in LANGUAGES else "auto"
 
 
+def _theme_option(value: Any) -> str:
+    return value if value in THEMES else "auto"
+
+
 # BCP 47 language, optional script/region, variants, extensions and private use.
 # Whether a matching OCR pack is installed is checked only at recognition time.
 _OCR_LANGUAGE = re.compile(
@@ -457,6 +465,7 @@ def load_config(config_path: Path | None = None) -> tuple[AppConfig, list[str]]:
     ui_cfg = UiConfig(
         ui_language=_language_option(ui_raw.get("ui_language")),
         dictionary_language=_language_option(ui_raw.get("dictionary_language")),
+        theme=_theme_option(ui_raw.get("theme")),
     )
     api_raw = data.get("api") if isinstance(data.get("api"), dict) else {}
     plaintext = _as_optional_str(api_raw.get("api_key"), "")
@@ -649,8 +658,21 @@ def scrub_plaintext_api_key_in_config(
 
 
 def _toml_quote(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-    return f'"{escaped}"'
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _floating_updates(settings: dict[str, Any]) -> dict[str, str]:
+    updates = {}
+    for key, value in settings.items():
+        if key == "blacklist_processes":
+            if not isinstance(value, (list, tuple, set, frozenset)) or not all(isinstance(x, str) for x in value):
+                raise ValueError("Expected a collection of process names")
+            if isinstance(value, (set, frozenset)):
+                value = sorted(value)
+        elif key not in ("enabled", "alt_only", "double_click_auto_translate") or not isinstance(value, bool):
+            raise ValueError("Invalid floating icon setting")
+        updates[key] = json.dumps(value, ensure_ascii=False)
+    return updates
 
 
 def update_api_settings_in_config(
@@ -664,6 +686,9 @@ def update_api_settings_in_config(
     ui_language: str | None = None,
     dictionary_language: str | None = None,
     ocr: OcrConfig | None = None,
+    theme: str | None = None,
+    floating_icon: dict[str, Any] | None = None,
+    hotkeys: HotkeyConfig | None = None,
 ) -> Path:
     """Save the dialog in a single atomic replacement, including optional UI settings."""
     updates = {
@@ -676,8 +701,12 @@ def update_api_settings_in_config(
     sections = {"api": updates}
     if offline_enabled is not None:
         sections["dictionary"] = {"offline_enabled": "true" if offline_enabled else "false"}
-    if ui_language is not None or dictionary_language is not None:
-        sections["ui"] = _ui_updates(ui_language, dictionary_language)
+    if ui := _ui_updates(ui_language, dictionary_language, theme):
+        sections["ui"] = ui
+    if floating_icon:
+        sections["floating_icon"] = _floating_updates(floating_icon)
+    if hotkeys is not None:
+        sections["hotkeys"] = {key: _toml_quote(value.strip()) for key, value in asdict(hotkeys).items()}
     if ocr is not None:
         return update_ocr_settings_in_config(ocr, config_path, _sections=sections)
     return _update_sections(config_path, sections)
@@ -699,18 +728,49 @@ def update_ocr_settings_in_config(
     return _update_sections(config_path, sections)
 
 
-def _ui_updates(ui_language: str | None, dictionary_language: str | None) -> dict[str, str]:
+def _ui_updates(ui_language: str | None, dictionary_language: str | None, theme: str | None) -> dict[str, str]:
     options = {"ui_language": ui_language, "dictionary_language": dictionary_language}
-    return {key: _toml_quote(_language_option(val)) for key, val in options.items() if val is not None}
+    updates = {key: _toml_quote(_language_option(val)) for key, val in options.items() if val is not None}
+    if theme is not None:
+        updates["theme"] = _toml_quote(_theme_option(theme))
+    return updates
 
 
 def update_ui_settings_in_config(
-    ui_language: str,
+    ui_language: str | None = None,
     dictionary_language: str | None = None,
     config_path: Path | None = None,
+    *,
+    theme: str | None = None,
 ) -> Path:
-    """The tray changes just the UI preference, leaving all other options untouched."""
-    return _update_sections(config_path, {"ui": _ui_updates(ui_language, dictionary_language)})
+    """Save only supplied preferences, preserving unrelated UI options."""
+    updates = _ui_updates(ui_language, dictionary_language, theme)
+    return _update_sections(config_path, {"ui": updates}) if updates else ensure_config_file(config_path)
+
+
+# Values have already been validated by tomllib. Match whole quoted tokens so that
+# brackets, escaped quotes and hashes inside process names never terminate the value.
+_TOML_STRING = r"""(?:"(?:\\.|[^"\\])*"|'[^']*')"""
+_SCALAR = re.compile(rf"(?:{_TOML_STRING}|true|false|[-+.\w]+)([ \t]*(?:#.*)?)")
+_ARRAY_LINE = re.compile(rf"(?:{_TOML_STRING}|[ \t,])*(\])?([ \t]*(?:#.*)?)")
+
+
+def _value_suffix(value: str, lines: Iterator[str], out: list[str]) -> str:
+    if scalar := _SCALAR.fullmatch(value):
+        return scalar[1]
+    if value.startswith("["):
+        # The shipped example spans several lines. Keep interior comments directly
+        # above the replacement and the closing bracket's comment on the new line.
+        part = value[1:]
+        while match := _ARRAY_LINE.fullmatch(part):
+            if match[1]:
+                return match[2]
+            if match[2].strip():
+                out.append(match[2])
+            part = next(lines, None)
+            if part is None:
+                break
+    raise ValueError("Cannot safely replace this configuration value")
 
 
 def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str]]) -> Path:
@@ -720,13 +780,12 @@ def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str
     newline = "\r\n" if "\r\n" in text else "\n"
     section_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
     key_re = re.compile(r"^(\s*)(\w+)(\s*=\s*)(.*)$")
-    # Keep inline comments, including when a quoted URL contains a literal '#'.
-    scalar = re.compile(r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|true|false)(\s*(?:#.*)?)""")
     out: list[str] = []
     pending: dict[str, str] = {}
     remaining = sections.copy()
     multiline = None
-    for line in text.splitlines():
+    lines = iter(text.splitlines())
+    for line in lines:
         # A custom prompt can itself contain TOML-looking lines.
         if multiline:
             out.append(line)
@@ -741,15 +800,14 @@ def _update_sections(config_path: Path | None, sections: dict[str, dict[str, str
             pending = remaining.pop(section[1].strip(), {}).copy()
         elif (key := key_re.match(line)) and key[2] in pending:
             indent, name, eq, old_value = key.groups()
-            parsed = scalar.fullmatch(old_value.rstrip("\r\n"))
-            suffix = parsed[1] if parsed else ""
+            suffix = _value_suffix(old_value, lines, out)
             line = f"{indent}{name}{eq}{pending.pop(name)}{suffix}"
         out.append(line)
     out.extend(f"{k} = {v}" for k, v in pending.items())
     for section_name, settings in remaining.items():
         out.extend(["", f"[{section_name}]"])
         out.extend(f"{k} = {v}" for k, v in settings.items())
-    updated = newline.join(out) + newline
+    updated = newline.join(out) + (newline if text.endswith("\n") else "")
     expected = tomllib.loads(text)
     for section, values in sections.items():
         expected.setdefault(section, {}).update(
@@ -772,7 +830,8 @@ def load_state(
         return UiState()
     try:
         raw = load_state_data(target)
-        state = UiState()
+        # Existing profiles predate onboarding. Only an explicit false requests it again.
+        state = UiState(onboarding_completed=raw.get("onboarding_completed") is not False)
         binding = raw.get("legacy_key_slot")
         if isinstance(binding, str) and re.fullmatch(
             r"done|provider:(?:deepseek|openai|gemini|openrouter|custom:[0-9a-f]{12})", binding
@@ -807,7 +866,7 @@ def load_state(
     logger.warning("%s", warning)
     if warnings is not None:
         warnings.append(warning)
-    return UiState()
+    return UiState(onboarding_completed=True)
 
 
 def save_state(state: UiState, state_path: Path | None = None) -> bool:

@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+import codecs
+import json
+import tomllib
+from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from global_rewriter import config
 from global_rewriter.config import (
     AppConfig,
+    HotkeyConfig,
+    OcrConfig,
+    UiConfig,
     UiState,
     ensure_config_file,
     load_config,
     load_state,
     save_state,
     update_api_settings_in_config,
+    update_ui_settings_in_config,
 )
 
 
@@ -29,6 +39,7 @@ def test_ensure_and_load_default_config(tmp_path: Path) -> None:
     assert cfg.api.temperature == 0.3
     assert cfg.api.timeout_seconds == 20.0
     assert cfg.api.online_pronunciation is True
+    assert cfg.ui.theme == "auto"
     assert cfg.hotkeys.idiomatic == "Ctrl+Alt+E"
     assert cfg.hotkeys.formal == "Ctrl+Alt+F"
     assert cfg.hotkeys.polish == "Ctrl+Alt+G"
@@ -36,6 +47,166 @@ def test_ensure_and_load_default_config(tmp_path: Path) -> None:
     assert cfg.floating_icon.max_selection_chars == 5000
     assert "eldenring.exe" in cfg.floating_icon.blacklist_processes
     assert "windowsterminal.exe" in cfg.floating_icon.no_clipboard_fallback_processes
+
+
+@pytest.mark.parametrize("value, expected", [
+    ('"dark"', "dark"), ('"light"', "light"), ('"auto"', "auto"), ('"Dark"', "auto"),
+    ('""', "auto"), ("0", "auto"), ("true", "auto"), ('["light"]', "auto"),
+])
+def test_theme_validation_and_schema(tmp_path, value, expected):
+    path = tmp_path / "config.toml"
+    raw = f"schema_version = 2\n[ui]\ntheme = {value}\n".encode()
+    path.write_bytes(raw)
+    cfg, warnings = load_config(path)
+    assert not warnings and cfg.schema_version == 2
+    assert cfg.ui == UiConfig(theme=expected) and path.read_bytes() == raw
+
+
+def test_theme_only_write_preserves_other_preferences_and_comments(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_bytes(
+        b"schema_version = 2\r\n[ui]\r\nui_language = 'en'\r\ndictionary_language = 'zh-CN'\r\n"
+        b"theme  =  'dark'   # appearance"
+    )
+    update_ui_settings_in_config(theme="light", config_path=path)
+    assert load_config(path)[0].ui == UiConfig("en", "zh-CN", "light")
+    assert path.read_bytes().endswith(b'\r\ntheme  =  "light"   # appearance')
+    update_ui_settings_in_config("auto", config_path=path)
+    assert load_config(path)[0].ui == UiConfig("auto", "zh-CN", "light")
+    update_ui_settings_in_config("zh-CN", "en", path, theme="unknown")
+    assert load_config(path)[0].ui == UiConfig("zh-CN", "en", "auto")
+
+
+def test_onboarding_first_launch_and_completion(tmp_path):
+    path = tmp_path / "fresh" / "state.json"
+    state = load_state(path)
+    assert state.onboarding_completed is False and not path.exists()
+    assert save_state(state, path)
+    assert load_state(path).onboarding_completed is False
+    state.onboarding_completed = True
+    assert save_state(state, path)
+    assert json.loads(path.read_bytes())["onboarding_completed"] is True
+    assert load_state(path).onboarding_completed is True
+
+
+@pytest.mark.parametrize("fields, expected", [
+    ({}, True), ({"schema_version": 2}, True), ({"onboarding_completed": True}, True),
+    ({"onboarding_completed": False}, False), ({"onboarding_completed": 0}, True),
+    ({"onboarding_completed": None}, True),
+])
+def test_onboarding_legacy_profiles_do_not_restart(tmp_path, fields, expected):
+    path = tmp_path / "state.json"
+    path.write_text(json.dumps({"other": [1], **fields}), encoding="utf-8")
+    state = load_state(path)
+    assert state.onboarding_completed is expected
+    assert save_state(state, path)
+    data = json.loads(path.read_bytes())
+    assert data["onboarding_completed"] is expected and data["other"] == [1]
+    assert data["schema_version"] == 2
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("names", [[], ['game#2.exe', 'quoted"name.exe', "测试].exe", r"a\b.exe"]])
+def test_atomic_settings_roundtrip(tmp_path, monkeypatch, newline, names):
+    path = tmp_path / "config.toml"
+    text = (
+        "schema_version = 2\n[ui]\ntheme = 'dark'  # color\nui_language = 'zh-CN'\n"
+        "[api]\nmodel = 'old#model' # model\ncustom = 123\n"
+        "[floating_icon]\nenabled = true # switch\ntrigger_delay_ms = 401\n"
+        r"""  blacklist_processes  = ["cs2.exe", "x\"#]", '##].exe',]""" "   # keep [#]\n"
+        "[hotkeys]\nundo = 'Ctrl+Z' # undo\ncustom = 'unchanged'\n"
+        '[prompts]\nformal = """hello\n[floating_icon]\nblacklist_processes = ["fake"]\n"""\n'
+    )
+    raw = codecs.BOM_UTF8 + text.replace("\n", newline).encode()
+    path.write_bytes(raw)
+    replace = Mock(wraps=config.atomic_write)
+    monkeypatch.setattr(config, "atomic_write", replace)
+    hotkeys = HotkeyConfig("Alt+1", "Alt+2", "Alt+3", "Alt+4", "ja", "")
+    floating = dict(enabled=False, alt_only=True, double_click_auto_translate=False, blacklist_processes=names)
+    ocr = OcrConfig(language="ja", vision_model='v#"q')
+    update_api_settings_in_config(
+        "https://example.test", 'model#"2', "", path, theme="light", hotkeys=hotkeys, floating_icon=floating,
+        dictionary_language="en", ocr=ocr, offline_enabled=False,
+    )
+    saved = path.read_bytes()
+    replace.assert_called_once_with(path, saved, expected=raw)
+    assert saved.startswith(codecs.BOM_UTF8) and b"\r\r\n" not in saved
+    assert b"\n" not in saved.replace(newline.encode(), b"")
+    decoded = saved.decode("utf-8-sig")
+    assert 'theme = "light"  # color' in decoded and 'undo = "Alt+4" # undo' in decoded
+    assert "enabled = false # switch" in decoded and 'model = "model#\\"2" # model' in decoded
+    assert f"  blacklist_processes  = {json.dumps(names, ensure_ascii=False)}   # keep [#]{newline}" in decoded
+    expected = tomllib.loads(text)
+    expected["api"].update(base_url="https://example.test", model='model#"2', proxy="")
+    expected["ui"].update(theme="light", dictionary_language="en")
+    expected["floating_icon"].update(floating)
+    expected["hotkeys"].update(asdict(hotkeys))
+    expected["ocr"] = asdict(ocr)
+    expected["dictionary"] = {"offline_enabled": False}
+    assert tomllib.loads(decoded) == expected
+    cfg, warnings = load_config(path)
+    assert not warnings and cfg.ui == UiConfig("zh-CN", "en", "light")
+    assert cfg.hotkeys == hotkeys and cfg.ocr == ocr
+    assert cfg.floating_icon.blacklist_processes == frozenset(names)
+    assert cfg.floating_icon.alt_only and not cfg.floating_icon.enabled
+    assert not cfg.floating_icon.double_click_auto_translate
+
+
+def test_multiline_example_and_empty_array_can_be_replaced_repeatedly(tmp_path):
+    path = ensure_config_file(tmp_path / "config.toml")
+    original = tomllib.loads(path.read_text(encoding="utf8"))
+    for names in ([], frozenset({"a.exe", "b.exe"}), ("app.exe",)):
+        update_api_settings_in_config(
+            original["api"]["base_url"], original["api"]["model"], "", path,
+            floating_icon={"blacklist_processes": names},
+        )
+        original["floating_icon"]["blacklist_processes"] = sorted(names)
+        assert tomllib.loads(path.read_text(encoding="utf8")) == original
+
+
+def test_array_comments_and_partial_updates(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_bytes(
+        b"schema_version = 2\n[floating_icon]\nblacklist_processes = [ # header\n"
+        b"  'foo#].exe', # first\n  # note\n  'bar.exe']  # end\nalt_only = true\n"
+    )
+    update_api_settings_in_config("https://example.test", "m", "", path, floating_icon={"blacklist_processes": []})
+    saved = path.read_bytes()
+    for note in (b"# header", b"# first", b"# note", b"blacklist_processes = []  # end"):
+        assert saved.count(note) == 1
+    assert load_config(path)[0].floating_icon.alt_only
+
+
+@pytest.mark.parametrize("floating", [
+    {"enabled": 1}, {"alt_only": "false"}, {"blacklist_processes": "game.exe"},
+    {"blacklist_processes": [1]}, {"other": True},
+])
+def test_invalid_floating_input_aborts_entire_write(tmp_path, floating):
+    path = tmp_path / "config.toml"
+    raw = b"schema_version = 2\n[ui]\ntheme = 'dark'\n"
+    path.write_bytes(raw)
+    with pytest.raises(ValueError):
+        update_api_settings_in_config("https://example.test", "m", "", path, theme="light", floating_icon=floating)
+    assert path.read_bytes() == raw
+
+
+def test_preserve_external_edit_during_atomic_save(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    other = b"schema_version = 2\n[ui]\ntheme = 'dark' # concurrent edit\n"
+    path.write_bytes(b"schema_version = 2\n")
+    commit = config.atomic_write
+
+    def edit_first(*args, **kwargs):
+        path.write_bytes(other)
+        commit(*args, **kwargs)
+
+    monkeypatch.setattr(config, "atomic_write", edit_first)
+    with pytest.raises(OSError, match="changed"):
+        update_api_settings_in_config(
+            "https://example.test", "m", "", path, theme="light", hotkeys=HotkeyConfig(),
+            floating_icon={"enabled": True},
+        )
+    assert path.read_bytes() == other
 
 
 @pytest.mark.parametrize(
@@ -183,8 +354,6 @@ def test_online_pronunciation_comment_preserves_crlf(tmp_path: Path) -> None:
     ],
 )
 def test_ocr_legacy_and_invalid_defaults(tmp_path, invalid):
-    from global_rewriter.config import OcrConfig
-
     path = tmp_path / "config.toml"
     raw = ("schema_version = 2\n" + invalid).encode()
     path.write_bytes(raw)
@@ -197,7 +366,7 @@ def test_ocr_legacy_and_invalid_defaults(tmp_path, invalid):
 
 @pytest.mark.parametrize("language", ["auto", "zh-Hans-CN", "en-US", "ja", "es-419"])
 def test_ocr_atomic_update_and_disable_shortcut(tmp_path, language):
-    from global_rewriter.config import OcrConfig, update_ocr_settings_in_config
+    from global_rewriter.config import update_ocr_settings_in_config
     from global_rewriter.migrations import UnsupportedSchema
 
     path = tmp_path / "config.toml"
@@ -226,10 +395,8 @@ def test_ocr_atomic_update_and_disable_shortcut(tmp_path, language):
 
 
 def test_ocr_hotkey_registration_conflict_and_separate_dispatch(tmp_path, monkeypatch):
-    from unittest.mock import Mock
-
     from global_rewriter import win32_input
-    from global_rewriter.config import OcrConfig, update_ocr_settings_in_config
+    from global_rewriter.config import update_ocr_settings_in_config
     from global_rewriter.controller import AppController
 
     path = tmp_path / "config.toml"

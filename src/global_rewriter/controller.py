@@ -42,6 +42,7 @@ from global_rewriter.ui.floating_icon import FloatingIconWidget
 from global_rewriter.ui.popup_window import PopupWindow
 from global_rewriter.ui.settings_dialog import SettingsDialog
 from global_rewriter.ui.status_pill import StatusPillWidget
+from global_rewriter.ui.theme import set_theme
 from global_rewriter.ui.tray import ApiKeyDialog, TrayManager, ask_plaintext_action
 from global_rewriter.ui.update_dialog import UpdateDialog
 from global_rewriter.update_checker import UpdateCheckError, UpdateInfo, check_for_updates
@@ -93,6 +94,7 @@ class AppController(QObject):
         self._state_path = state_path or get_state_path()
 
         self._config, startup_warnings = load_config(self._config_path)
+        set_theme(self._config.ui.theme)
         set_language(self._config.ui.ui_language)
         self._state: UiState = load_state(
             self._state_path, warnings=startup_warnings, target_languages=self._config.translation.target_languages
@@ -601,7 +603,10 @@ class AppController(QObject):
             if is_loopback_url(new_cfg.api.base_url) and dlg.result_local_api_key:
                 self._local_credential = (new_cfg.api.base_url, dlg.result_local_api_key)
             api_changed = new_cfg.api != self._config.api
-            language_changed = new_cfg.ui != self._config.ui
+            language_changed = (
+                new_cfg.ui.ui_language != self._config.ui.ui_language
+                or new_cfg.ui.dictionary_language != self._config.ui.dictionary_language
+            )
             refresh_ocr = new_cfg.ocr != self._config.ocr or new_cfg.hotkeys != self._config.hotkeys
             if refresh_ocr or new_cfg.api.base_url != self._config.api.base_url:
                 self._ocr_flow.cancel()
@@ -610,6 +615,7 @@ class AppController(QObject):
                 self._tray.set_ocr(new_cfg.ocr.enabled, new_cfg.hotkeys.screenshot_ocr)
                 if not self._diagnostic_mode and (conflicts := self._hooks.reload_hotkeys(self._hotkey_map())):
                     self._tray.notify(tr("hotkey_conflict"), "\n".join(map(render, conflicts)), is_error=True)
+            set_theme(self._config.ui.theme)
             set_language(new_cfg.ui.ui_language)
             self._migrate_configured_key()
             if api_changed:
@@ -647,6 +653,7 @@ class AppController(QObject):
         if new_cfg.api != self._config.api:
             self._llm.update_config(new_cfg.api)
         self._config = new_cfg
+        set_theme(self._config.ui.theme)
         set_language(new_cfg.ui.ui_language)
         self._migrate_configured_key()
         self._floating_icon.set_auto_hide_ms(new_cfg.floating_icon.auto_hide_ms)
