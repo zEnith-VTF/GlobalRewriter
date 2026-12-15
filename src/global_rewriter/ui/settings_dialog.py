@@ -1,4 +1,4 @@
-"""Dark Settings & Model Switcher dialog (provider presets, /models fetch, ping test)."""
+"""Settings & Model Switcher dialog (provider presets, /models fetch, ping test)."""
 
 from __future__ import annotations
 
@@ -11,13 +11,11 @@ from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -39,27 +37,29 @@ from global_rewriter.secrets_store import (
     provider_slot_for_url,
     set_api_key,
 )
+from global_rewriter.ui.dialogs import ThemedDialog, show_notice
 from global_rewriter.ui.dictionary_panel import DictionaryPanel
-from global_rewriter.win32_dpi import apply_win11_dark_rounded
+from global_rewriter.ui.theme import build_settings_qss, current_palette
 
 
 def needs_http_warning(base_url: str) -> bool:
     return base_url.strip().lower().startswith("http://") and not is_loopback_url(base_url)
 
 
-class _DarkChevronCombo(QComboBox):
-    """Flat dark QComboBox with clean anti-aliased chevron matching PopupWindow."""
+class _ChevronCombo(QComboBox):
+    """Flat QComboBox with clean anti-aliased chevron matching PopupWindow."""
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setPen(QPen(QColor("#C8CCD4"), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(QPen(QColor(current_palette().text_secondary), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         cx = self.width() - 14.0
         cy = self.height() / 2.0 + 0.5
         p.drawLine(QPointF(cx - 4.0, cy - 2.0), QPointF(cx, cy + 2.0))
         p.drawLine(QPointF(cx, cy + 2.0), QPointF(cx + 4.0, cy - 2.0))
         p.end()
+
 
 @dataclass(frozen=True)
 class ProviderPreset:
@@ -85,118 +85,9 @@ PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
     ProviderPreset("custom_provider", "", ()),
 )
 
-SETTINGS_DARK_QSS = """
-QDialog, QWidget#SettingsBody, QScrollArea {
-    background-color: #212224;
-    color: #ECEEF0;
-    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-    font-size: 13px;
-}
-QLabel, QCheckBox {
-    color: #D2D5DC;
-}
-QLabel#HttpWarning {
-    color: #FFD18A;
-    background-color: #412E1B;
-    border: 1px solid #AC712D;
-    border-radius: 6px;
-    padding: 8px;
-    font-size: 13px;
-}
-QLabel#TitleLabel {
-    color: #FFFFFF;
-    font-size: 15px;
-    font-weight: 600;
-}
-QLabel#SubHint {
-    color: #8D929B;
-    font-size: 12px;
-}
-QLabel#TestStatus[kind="ok"] {
-    color: #4ADE80;
-    font-size: 12.5px;
-}
-QLabel#TestStatus[kind="err"] {
-    color: #F87171;
-    font-size: 12.5px;
-}
-QLabel#TestStatus[kind="info"] {
-    color: #9BA0AA;
-    font-size: 12.5px;
-}
-QLineEdit, QComboBox {
-    background-color: #26272A;
-    color: #F4F5F7;
-    border: 1px solid #3E4046;
-    border-radius: 7px;
-    padding: 6px 10px;
-    min-height: 22px;
-    font-size: 13px;
-}
-QLineEdit:focus, QComboBox:focus {
-    border-color: #1262D6;
-}
-QComboBox {
-    padding-right: 28px;
-}
-QComboBox::drop-down {
-    border: none;
-    width: 24px;
-    background: transparent;
-}
-QComboBox::down-arrow {
-    image: none;
-    border: none;
-}
-QComboBox QAbstractItemView {
-    background-color: #25262A;
-    color: #ECEEF0;
-    border: 1px solid #42444B;
-    selection-background-color: #1262D6;
-    selection-color: #FFFFFF;
-    outline: none;
-}
-QPushButton {
-    background-color: #2B2C30;
-    color: #E2E4E8;
-    border: 1px solid #3C3E44;
-    border-radius: 7px;
-    padding: 6px 12px;
-    font-size: 12.5px;
-}
-QPushButton:hover {
-    background-color: #35373C;
-    color: #FFFFFF;
-    border-color: #4F525A;
-}
-QPushButton:disabled {
-    background-color: #252629;
-    color: #65686F;
-    border-color: #313338;
-}
-QPushButton#PrimaryBtn {
-    background-color: #1262D6;
-    color: #FFFFFF;
-    border: 1px solid #2675EA;
-    font-weight: 600;
-    padding: 6px 16px;
-}
-QPushButton#PrimaryBtn:hover {
-    background-color: #1B70EA;
-}
-QPushButton#DangerBtn {
-    background-color: #332022;
-    color: #F4B0B6;
-    border: 1px solid #6E3036;
-}
-QPushButton#DangerBtn:hover {
-    background-color: #47262A;
-}
-"""
 
-
-class SettingsDialog(QDialog):
-    """Unified dark dialog for switching providers/models, managing API keys, and testing latency."""
+class SettingsDialog(ThemedDialog):
+    """Unified dialog for switching providers/models, managing API keys, and testing latency."""
 
     _sig_models_loaded = pyqtSignal(list, object)  # models, error_msg
     _sig_test_done = pyqtSignal(bool, object)
@@ -209,7 +100,7 @@ class SettingsDialog(QDialog):
         dictionary_config: DictionaryConfig | None = None, offline_store: ECDictStore | None = None,
         ocr_config: OcrConfig | None = None, ocr_shortcut: str = "Ctrl+Alt+Q",
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, qss=build_settings_qss)
         self._initial_cfg = api_config
         self.result_ocr = ocr_config or OcrConfig()
         self._ocr_shortcut = ocr_shortcut
@@ -233,11 +124,7 @@ class SettingsDialog(QDialog):
         self._closing = False
         self.api_key_changed = False
 
-        self.setWindowFlags(
-            (self.windowFlags() & ~Qt.WindowContextHelpButtonHint) | Qt.WindowStaysOnTopHint
-        )
         self.setMinimumWidth(640)
-        self.setStyleSheet(SETTINGS_DARK_QSS)
 
         self._sig_models_loaded.connect(self._on_models_loaded)
         self._sig_test_done.connect(self._on_test_done)
@@ -252,8 +139,6 @@ class SettingsDialog(QDialog):
 
         height = QApplication.primaryScreen().availableGeometry().height()
         self.resize(700, min(620, max(380, height - 80)))
-        self.winId()
-        apply_win11_dark_rounded(int(self.winId()), border_rgb=(55, 57, 62))
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -275,7 +160,7 @@ class SettingsDialog(QDialog):
             form.addRow(label, field)
 
         # 1. Provider preset
-        self._preset_combo = _DarkChevronCombo(self)
+        self._preset_combo = _ChevronCombo(self)
         for preset in PROVIDER_PRESETS:
             self._preset_combo.addItem(preset.name, preset)
         self._preset_combo.currentIndexChanged.connect(self._on_preset_changed)
@@ -295,7 +180,7 @@ class SettingsDialog(QDialog):
         # 3. Model combobox (editable) + Fetch /models button
         model_row = QHBoxLayout()
         model_row.setSpacing(8)
-        self._model_combo = _DarkChevronCombo(self)
+        self._model_combo = _ChevronCombo(self)
         self._model_combo.setEditable(True)
         self._model_combo.setInsertPolicy(QComboBox.NoInsert)
         self._fetch_btn = QPushButton("", self)
@@ -336,8 +221,8 @@ class SettingsDialog(QDialog):
         self._proxy_edit = QLineEdit(self)
         add_row("proxy", self._proxy_edit)
 
-        self._ui_language_combo = _DarkChevronCombo(self)
-        self._dictionary_language_combo = _DarkChevronCombo(self)
+        self._ui_language_combo = _ChevronCombo(self)
+        self._dictionary_language_combo = _ChevronCombo(self)
         for code in LANGUAGES:
             self._ui_language_combo.addItem("", code)
             self._dictionary_language_combo.addItem("", code)
@@ -349,12 +234,12 @@ class SettingsDialog(QDialog):
         self._ocr_enabled = QCheckBox(self)
         self._ocr_enabled.setChecked(self.result_ocr.enabled)
         form.addRow(self._ocr_enabled)
-        self._ocr_engine = _DarkChevronCombo(self)
+        self._ocr_engine = _ChevronCombo(self)
         for engine in ("windows", "vision"):
             self._ocr_engine.addItem("", engine)
         self._ocr_engine.setCurrentIndex(self._ocr_engine.findData(self.result_ocr.engine))
         add_row("ocr_engine", self._ocr_engine)
-        self._ocr_language = _DarkChevronCombo(self)
+        self._ocr_language = _ChevronCombo(self)
         self._ocr_language.addItem("", "auto")
         for tag in dict.fromkeys((*WindowsOcrEngine.available_languages(), self.result_ocr.language)):
             if tag != "auto":
@@ -384,7 +269,7 @@ class SettingsDialog(QDialog):
         body_layout.setContentsMargins(0, 0, 8, 0)
         body_layout.addLayout(form)
         self._dictionary_panel = DictionaryPanel(
-            self._offline_store, self._dictionary_config, _DarkChevronCombo(body), body
+            self._offline_store, self._dictionary_config, _ChevronCombo(body), body
         )
         self._dictionary_panel.download.clicked.connect(
             lambda: self._dictionary_panel.start(proxy=self._proxy_edit.text().strip())
@@ -637,7 +522,7 @@ class SettingsDialog(QDialog):
             self._refresh_key_status()
             self._set_status(Message("key_cleared"), "info")
         except Exception:
-            QMessageBox.critical(self, APP_NAME, tr("key_clear_error"))
+            show_notice(self, APP_NAME, tr("key_clear_error"), kind="error")
 
     def _on_fetch_models(self) -> None:
         base_url = self._base_url_edit.text().strip()
@@ -706,10 +591,10 @@ class SettingsDialog(QDialog):
         proxy = self._proxy_edit.text().strip()
 
         if not base_url:
-            QMessageBox.warning(self, APP_NAME, tr("need_url"))
+            show_notice(self, APP_NAME, tr("need_url"), kind="warning")
             return
         if not model:
-            QMessageBox.warning(self, APP_NAME, tr("need_model"))
+            show_notice(self, APP_NAME, tr("need_model"), kind="warning")
             return
 
         new_key = self._key_edit.text().strip()
@@ -721,7 +606,7 @@ class SettingsDialog(QDialog):
                 set_api_key(new_key, base_url)
                 self.api_key_changed = True
             except Exception:
-                QMessageBox.critical(self, APP_NAME, tr("key_save_error"))
+                show_notice(self, APP_NAME, tr("key_save_error"), kind="error")
                 return
 
         self.result_base_url = base_url

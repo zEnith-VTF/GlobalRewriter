@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import (
 from global_rewriter import controller, i18n
 from global_rewriter.config import ApiConfig, load_config, update_ui_settings_in_config
 from global_rewriter.controller import AppController, SelectionContext
-from global_rewriter.ui import settings_dialog, tray
+from global_rewriter.ui import dialogs, dictionary_panel, settings_dialog, tray
 from global_rewriter.ui.settings_dialog import SettingsDialog
 
 
@@ -522,14 +522,15 @@ def test_plaintext_dialog_default_and_button_widths(app, monkeypatch, language, 
         box.setAttribute(Qt.WA_DontShowOnScreen)
         box.show()
         settle(app)
-        assert box.defaultButton().text() == i18n.tr("plaintext_keep")
-        assert len(box.buttons()) == (3 if can_move else 2)
-        assert ("example.test" in box.informativeText()) == can_move
-        assert "private" not in box.informativeText()
+        assert box.buttons["keep"].isDefault()
+        assert box.buttons["keep"].text() == i18n.tr("plaintext_keep")
+        assert len(box.buttons) == (3 if can_move else 2)
+        assert ("example.test" in box.detail.text()) == can_move
+        assert "private" not in box.detail.text()
         check_widths(box)
         box.close()
 
-    monkeypatch.setattr(tray.QMessageBox, "exec_", inspect)
+    monkeypatch.setattr(dialogs.ThemedMessageDialog, "exec_", inspect)
     assert tray.ask_plaintext_action(can_move, "https://example.test/private") == "keep"
 
 
@@ -624,14 +625,14 @@ def test_offline_disabled_or_miss_uses_normal_cache(ctrl, ecdict_packs):
 
 
 def test_pack_management_import_and_remove_is_localized_and_fits(app, ctrl, ecdict_packs, monkeypatch):
-    from PyQt5.QtWidgets import QFileDialog, QMessageBox
+    from PyQt5.QtWidgets import QFileDialog
 
     dialog = SettingsDialog(ApiConfig(), offline_store=ctrl._offline_dict)
     dialog.setAttribute(Qt.WA_DontShowOnScreen)
     dialog.show()
     panel = dialog._dictionary_panel
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(ecdict_packs / "ecdict-full.sqlite.gz"), ""))
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.Yes)
+    monkeypatch.setattr(dictionary_panel, "ask_confirm", lambda *a, **kw: True)
     try:
         panel.import_file.click()
         wait_until(app, lambda: not panel.busy)

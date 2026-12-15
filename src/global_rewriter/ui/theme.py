@@ -1,0 +1,301 @@
+"""Shared Fluent colors and live appearance preferences for Qt widgets."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot
+from PyQt5.QtGui import QGuiApplication
+
+try:
+    import winreg
+except ImportError:
+    winreg = None
+
+
+THEMES = ("auto", "dark", "light")
+
+
+@dataclass(frozen=True)
+class ThemePalette:
+    name: Literal["dark", "light"]
+    is_dark: bool
+    bg_base: str
+    bg_surface: str
+    bg_elevated: str
+    bg_card: str
+    bg_input: str
+    bg_hover: str
+    bg_pressed: str
+    bg_sidebar: str
+    bg_nav_active: str
+    border_subtle: str
+    border_default: str
+    border_strong: str
+    border_focus: str
+    window_border_rgb: tuple[int, int, int]
+    text_primary: str
+    text_secondary: str
+    text_muted: str
+    text_disabled: str
+    text_on_accent: str
+    accent: str
+    accent_hover: str
+    accent_pressed: str
+    accent_subtle: str
+    accent_border: str
+    success: str
+    success_bg: str
+    warning: str
+    warning_bg: str
+    warning_border: str
+    danger: str
+    danger_bg: str
+    danger_hover: str
+    danger_border: str
+    star_active: str
+    headword_fg: str
+    ipa_fg: str
+    pos_fg: str
+    example_fg: str
+    example_sub_fg: str
+    example_bg: str
+    diff_del_bg: str
+    diff_del_fg: str
+    diff_ins_bg: str
+    diff_ins_fg: str
+    scrollbar_handle: str
+    scrollbar_hover: str
+
+
+DARK_PALETTE = ThemePalette(
+    name="dark", is_dark=True,
+    bg_base="#1C1D21", bg_surface="#24262B", bg_elevated="#2B2E36", bg_card="#26282F",
+    bg_input="#191B20", bg_hover="#333741", bg_pressed="#3C414D",
+    bg_sidebar="#202227", bg_nav_active="#233B60",
+    border_subtle="#343741", border_default="#454A55", border_strong="#676F80",
+    border_focus="#619BFF", window_border_rgb=(55, 58, 67),
+    text_primary="#F4F5F7", text_secondary="#CDD2DD", text_muted="#A6AEBD",
+    text_disabled="#808796", text_on_accent="#030916",
+    accent="#3B82F6", accent_hover="#619BFF", accent_pressed="#2F7CF6",
+    accent_subtle="#203656", accent_border="#4776BA",
+    success="#69DE9E", success_bg="#163B2D",
+    warning="#FFD18A", warning_bg="#422F1E", warning_border="#946431",
+    danger="#FFABB0", danger_bg="#41232B", danger_hover="#552D35", danger_border="#86404D",
+    star_active="#FFC658", headword_fg="#F8FAFC", ipa_fg="#B0BBCE", pos_fg="#99C2FF",
+    example_fg="#E4E8F0", example_sub_fg="#A9B3C5", example_bg="#242B37",
+    diff_del_bg="#462226", diff_del_fg="#F87171", diff_ins_bg="#1D3B2A", diff_ins_fg="#4ADE80",
+    scrollbar_handle="#555D6C", scrollbar_hover="#81899A",
+)
+
+LIGHT_PALETTE = ThemePalette(
+    name="light", is_dark=False,
+    bg_base="#F5F6F9", bg_surface="#FAFBFD", bg_elevated="#FFFFFF", bg_card="#FFFFFF",
+    bg_input="#FFFFFF", bg_hover="#EEF1F6", bg_pressed="#DFE5EF",
+    bg_sidebar="#EFF2F7", bg_nav_active="#DDEAFF",
+    border_subtle="#E3E7EF", border_default="#CBD2DF", border_strong="#8895A9",
+    border_focus="#1A66E5", window_border_rgb=(207, 213, 223),
+    text_primary="#171F2E", text_secondary="#39455A", text_muted="#566279",
+    text_disabled="#8390A5", text_on_accent="#FFFFFF",
+    accent="#1A66E5", accent_hover="#1358CB", accent_pressed="#104BB2",
+    accent_subtle="#E7F0FF", accent_border="#9CBFF8",
+    success="#116537", success_bg="#DEF6E8",
+    warning="#794000", warning_bg="#FFF4DC", warning_border="#E6B865",
+    danger="#A21D30", danger_bg="#FFEAED", danger_hover="#FFDBE1", danger_border="#E9A1AB",
+    star_active="#995900", headword_fg="#111B2D", ipa_fg="#52617A", pos_fg="#124FAF",
+    example_fg="#303E56", example_sub_fg="#515F78", example_bg="#EDF2FA",
+    diff_del_bg="#FFE2E6", diff_del_fg="#A4162C", diff_ins_bg="#D8F4E5", diff_ins_fg="#095E35",
+    scrollbar_handle="#BBC4D2", scrollbar_hover="#8795A9",
+)
+
+
+def detect_system_theme() -> str:
+    if winreg is None:
+        return "dark"
+    path = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return "light" if value == 1 else "dark"
+    except OSError:
+        return "dark"
+
+
+def resolve_theme(preference: str | None = None) -> str:
+    """Use the active preference when omitted. Explicit auto always rechecks Windows."""
+    if preference is None:
+        preference = theme_events.preference
+    return preference if preference in ("dark", "light") else detect_system_theme()
+
+
+def get_palette(preference: str | None = None) -> ThemePalette:
+    return LIGHT_PALETTE if resolve_theme(preference) == "light" else DARK_PALETTE
+
+
+class ThemeEvents(QObject):
+    changed = pyqtSignal(str)
+    _requested = pyqtSignal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._preference = "auto"
+        self._palette: ThemePalette | None = None
+        self._requested.connect(self._apply)
+
+    @property
+    def preference(self) -> str:
+        return self._preference
+
+    @property
+    def resolved(self) -> str:
+        return self.palette.name
+
+    @property
+    def palette(self) -> ThemePalette:
+        # Importing the configuration module must not query Windows.
+        if self._palette is None:
+            self._palette = get_palette(self.preference)
+        return self._palette
+
+    @pyqtSlot()
+    def _refresh_system(self) -> None:
+        if self.preference == "auto":
+            self._apply("auto")
+
+    @pyqtSlot(str)
+    def _apply(self, preference: str) -> None:
+        app = QGuiApplication.instance()
+        if isinstance(app, QGuiApplication) and not hasattr(app, "_theme_listener"):
+            app.paletteChanged.connect(self._refresh_system)
+            app._theme_listener = self
+        palette = get_palette(preference)
+        if self._preference == preference and self._palette is palette:
+            return
+        self._preference, self._palette = preference, palette
+        self.changed.emit(palette.name)
+
+    def set_theme(self, preference: str) -> None:
+        self._requested.emit(preference if preference in THEMES else "auto")
+
+
+theme_events = ThemeEvents()
+
+
+def set_theme(preference: str) -> None:
+    """Dispatch preference changes on the theme object's GUI thread."""
+    theme_events.set_theme(preference)
+
+
+def current_palette() -> ThemePalette:
+    return theme_events.palette
+
+
+def build_menu_qss(palette: ThemePalette) -> str:
+    p = palette
+    return f"""
+    QMenu {{
+        background: {p.bg_elevated}; color: {p.text_primary}; border: 1px solid {p.border_default};
+        border-radius: 8px; padding: 5px; font: 13px "Microsoft YaHei UI", "Segoe UI";
+    }}
+    QMenu::item {{ padding: 6px 24px 6px 26px; border-radius: 5px; }}
+    QMenu::item:selected {{ background: {p.bg_nav_active}; }}
+    QMenu::item:disabled {{ color: {p.text_disabled}; }}
+    QMenu::separator {{ height: 1px; background: {p.border_subtle}; margin: 4px 8px; }}
+    """
+
+
+def build_dialog_qss(palette: ThemePalette) -> str:
+    p = palette
+    return f"""
+    QDialog, QWidget#SettingsBody, QScrollArea, QWidget#PopupRoot {{
+        background: {p.bg_base}; color: {p.text_primary};
+    }}
+    QWidget {{ font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 13px; }}
+    QFrame#Card {{ background: {p.bg_card}; border: 1px solid {p.border_subtle}; border-radius: 10px; }}
+    QLabel, QCheckBox {{ color: {p.text_secondary}; }}
+    QLabel#TitleLabel {{ color: {p.text_primary}; font-size: 16px; font-weight: 600; }}
+    QLabel#Version {{ color: {p.pos_fg}; font-size: 21px; font-weight: 600; }}
+    QLabel#SubHint, QLabel#HintLabel {{ color: {p.text_muted}; font-size: 12px; }}
+    QLabel#Badge {{ background: {p.accent_subtle}; color: {p.pos_fg}; border-radius: 14px; font-weight: 600; }}
+    QLabel#Badge[kind="warning"] {{ background: {p.warning_bg}; color: {p.warning}; }}
+    QLabel#Badge[kind="error"] {{ background: {p.danger_bg}; color: {p.danger}; }}
+    QLineEdit, QTextEdit, QPlainTextEdit, QComboBox {{
+        background: {p.bg_input}; color: {p.text_primary}; border: 1px solid {p.border_default};
+        selection-background-color: {p.accent}; selection-color: {p.text_on_accent};
+        border-radius: 7px; padding: 6px 10px; min-height: 22px;
+    }}
+    QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border-color: {p.border_focus}; }}
+    QComboBox {{ padding-right: 28px; }}
+    QComboBox::drop-down {{ border: none; width: 24px; background: transparent; }}
+    QComboBox QAbstractItemView {{
+        background: {p.bg_elevated}; color: {p.text_primary}; border: 1px solid {p.border_default};
+        selection-background-color: {p.bg_nav_active}; selection-color: {p.text_primary}; outline: none;
+    }}
+    QCheckBox {{ spacing: 7px; }}
+    QCheckBox::indicator {{ width: 16px; height: 16px; }}
+    QCheckBox:disabled, QLineEdit:disabled, QComboBox:disabled {{ color: {p.text_disabled}; }}
+    QPushButton {{
+        background: {p.bg_elevated}; color: {p.text_primary}; border: 1px solid {p.border_default};
+        border-radius: 7px; padding: 6px 12px;
+    }}
+    QPushButton:hover {{ background: {p.bg_hover}; border-color: {p.border_strong}; }}
+    QPushButton:pressed {{ background: {p.bg_pressed}; }}
+    QPushButton:focus, QPushButton:default {{ border-color: {p.border_focus}; }}
+    QPushButton#PrimaryBtn, QPushButton#SaveBtn {{
+        background: {p.accent}; color: {p.text_on_accent}; border-color: {p.accent_border}; font-weight: 600;
+    }}
+    QPushButton#PrimaryBtn:hover, QPushButton#SaveBtn:hover {{ background: {p.accent_hover}; }}
+    QPushButton#PrimaryBtn:pressed, QPushButton#SaveBtn:pressed {{ background: {p.accent_pressed}; }}
+    QPushButton#DangerBtn {{ background: {p.danger_bg}; color: {p.danger}; border-color: {p.danger_border}; }}
+    QPushButton#DangerBtn:hover {{ background: {p.danger_hover}; }}
+    QPushButton#GhostBtn, QPushButton#NavBtn {{ background: transparent; border-color: transparent; }}
+    QPushButton#GhostBtn:hover, QPushButton#NavBtn:hover {{ background: {p.bg_hover}; }}
+    QPushButton#NavBtn {{ text-align: left; padding: 9px 12px; }}
+    QPushButton#NavBtn:checked, QPushButton#NavBtn[active="true"] {{
+        background: {p.bg_nav_active}; color: {p.pos_fg}; font-weight: 600;
+    }}
+    QPushButton:disabled, QPushButton#PrimaryBtn:disabled, QPushButton#DangerBtn:disabled {{
+        background: {p.bg_surface}; color: {p.text_disabled}; border-color: {p.border_subtle};
+    }}
+    QScrollBar {{ background: transparent; border: none; }}
+    QScrollBar:vertical {{ width: 10px; }}
+    QScrollBar:horizontal {{ height: 10px; }}
+    QScrollBar::handle {{ background: {p.scrollbar_handle}; margin: 2px; border-radius: 3px; }}
+    QScrollBar::handle:vertical {{ min-height: 28px; }}
+    QScrollBar::handle:horizontal {{ min-width: 28px; }}
+    QScrollBar::handle:hover {{ background: {p.scrollbar_hover}; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+    QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+    QToolTip {{
+        background: {p.bg_elevated}; color: {p.text_primary}; border: 1px solid {p.border_default}; padding: 5px;
+    }}
+    """
+
+
+def build_settings_qss(palette: ThemePalette) -> str:
+    p = palette
+    return build_dialog_qss(p) + f"""
+    QFrame#Sidebar {{ background: {p.bg_sidebar}; border-right: 1px solid {p.border_subtle}; }}
+    QComboBox::down-arrow {{ image: none; border: none; }}
+    QLabel#HttpWarning {{
+        color: {p.warning}; background: {p.warning_bg}; border: 1px solid {p.warning_border};
+        border-radius: 6px; padding: 8px;
+    }}
+    QLabel#TestStatus[kind="ok"] {{ color: {p.success}; }}
+    QLabel#TestStatus[kind="err"] {{ color: {p.danger}; }}
+    QLabel#TestStatus[kind="info"] {{ color: {p.text_muted}; }}
+    """
+
+
+def build_popup_qss(palette: ThemePalette) -> str:
+    p = palette
+    return build_dialog_qss(p) + f"""
+    QWidget#PopupRoot {{ border: 1px solid {p.border_subtle}; border-radius: 10px; }}
+    QFrame#TabContainer {{ background: {p.bg_surface}; border-radius: 8px; }}
+    QPushButton#SegTabBtn[active="true"] {{ background: {p.accent}; color: {p.text_on_accent}; }}
+    QLabel#DirectionHint, QLabel#StatusHint {{ color: {p.text_muted}; }}
+    QFrame#ErrorBanner {{ background: {p.danger_bg}; border: 1px solid {p.danger_border}; }}
+    QLabel#ErrorText {{ color: {p.danger}; }}
+    QPushButton#StarBtn:checked {{ color: {p.star_active}; }}
+    """

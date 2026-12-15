@@ -298,15 +298,17 @@ def set_window_physical_position(
     )
 
 
-def apply_win11_dark_rounded(hwnd: int, border_rgb: tuple[int, int, int] | None = None) -> None:
-    """Enable Windows 11 native immersive dark mode and rounded corners on an HWND."""
+def apply_win11_window_style(
+    hwnd: int, *, dark: bool = True, border_rgb: tuple[int, int, int] | None = None,
+) -> None:
+    """Set native caption appearance, rounded corners and an optional COLORREF border."""
     if not hwnd or dwmapi is None:
         return
     h = ctypes.c_void_p(int(hwnd))
     try:
-        dark = wintypes.DWORD(1)
+        mode = wintypes.DWORD(int(dark))
         dwmapi.DwmSetWindowAttribute(
-            h, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(dark), ctypes.sizeof(dark)
+            h, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(mode), ctypes.sizeof(mode)
         )
     except Exception:
         pass
@@ -326,3 +328,8 @@ def apply_win11_dark_rounded(hwnd: int, border_rgb: tuple[int, int, int] | None 
             )
         except Exception:
             pass
+
+
+def apply_win11_dark_rounded(hwnd: int, border_rgb: tuple[int, int, int] | None = None) -> None:
+    """Compatibility wrapper for windows that still use a fixed dark palette."""
+    apply_win11_window_style(hwnd, dark=True, border_rgb=border_rgb)

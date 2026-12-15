@@ -7,6 +7,7 @@ from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QWidget
 
 from global_rewriter.i18n import language_events, render, tr
+from global_rewriter.ui.theme import current_palette, theme_events
 from global_rewriter.win32_dpi import (
     apply_non_activating_topmost_style,
     compute_clamped_physical_pos,
@@ -16,7 +17,7 @@ from global_rewriter.win32_dpi import (
 
 
 class StatusPillWidget(QWidget):
-    """Dark rounded status pill that shows progress without stealing focus."""
+    """Rounded status pill that shows progress without stealing focus."""
 
     WIDTH_DP = 124
     HEIGHT_DP = 30
@@ -25,6 +26,7 @@ class StatusPillWidget(QWidget):
         super().__init__(None)
         self._base_text = ""
         language_events.changed.connect(self.update)
+        theme_events.changed.connect(self._apply_theme)
         self._dots = 1
 
         self.setWindowFlags(
@@ -43,6 +45,9 @@ class StatusPillWidget(QWidget):
 
         self.winId()
         apply_non_activating_topmost_style(int(self.winId()))
+
+    def _apply_theme(self) -> None:
+        self.update()
 
     def show_busy(self, phys_x: int, phys_y: int, label: str = "") -> None:
         self._base_text = label
@@ -83,18 +88,20 @@ class StatusPillWidget(QWidget):
         rect = QRectF(1.0, 1.0, self.width() - 2.0, self.height() - 2.0)
         radius = rect.height() / 2.0
 
-        p.setBrush(QColor(33, 34, 36, 245))
-        p.setPen(QPen(QColor("#43454C"), 1.0))
+        palette = current_palette()
+        fill = QColor(palette.bg_elevated)
+        fill.setAlpha(245)
+        p.setBrush(fill)
+        p.setPen(QPen(QColor(palette.border_default), 1.0))
         p.drawRoundedRect(rect, radius, radius)
 
-        # Clean soft white/blue active dot on left
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#1262D6"))
+        p.setBrush(QColor(palette.accent))
         p.drawEllipse(QRectF(12.0, (self.height() - 7.0) / 2.0, 7.0, 7.0))
 
         font = QFont("Microsoft YaHei UI", 9)
         p.setFont(font)
-        p.setPen(QColor("#F1F5F9"))
+        p.setPen(QColor(palette.text_primary))
         text = f"{render(self._base_text) or tr('busy')}{'.' * self._dots}"
         p.drawText(rect.adjusted(24.0, 0.0, -8.0, 0.0), Qt.AlignVCenter | Qt.AlignLeft, text)
         p.end()

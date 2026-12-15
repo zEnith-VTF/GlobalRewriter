@@ -1,4 +1,4 @@
-"""System tray icon, dark context menu, notifications, and API Key dialog."""
+"""System tray icon, themed context menu, notifications, and API Key dialog."""
 
 from __future__ import annotations
 
@@ -9,12 +9,10 @@ from PyQt5.QtGui import QCursor
 from PyQt5.QtWidgets import (
     QAction,
     QActionGroup,
-    QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMenu,
-    QMessageBox,
     QPushButton,
     QSystemTrayIcon,
     QVBoxLayout,
@@ -33,99 +31,19 @@ from global_rewriter.secrets_store import (
     mask_api_key,
     set_api_key,
 )
+from global_rewriter.ui.dialogs import ThemedDialog, ask_plaintext_action as ask_plaintext_action, show_notice
 from global_rewriter.ui.icons import build_tray_icon
-from global_rewriter.win32_dpi import apply_win11_dark_rounded
-
-DARK_MENU_STYLESHEET = """
-QMenu {
-    background-color: #1B1E27;
-    color: #E2E8F0;
-    border: 1px solid #2F3547;
-    border-radius: 8px;
-    padding: 4px;
-    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-    font-size: 13px;
-}
-QMenu::item {
-    padding: 6px 24px 6px 26px;
-    border-radius: 5px;
-}
-QMenu::item:selected {
-    background-color: #2563EB;
-    color: #FFFFFF;
-}
-QMenu::separator {
-    height: 1px;
-    background-color: #2C3142;
-    margin: 4px 8px;
-}
-"""
-
-DARK_DIALOG_STYLESHEET = """
-QDialog {
-    background-color: #181A22;
-    color: #E2E8F0;
-    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
-    font-size: 13px;
-}
-QLabel {
-    color: #CBD5E1;
-}
-QLabel#HintLabel {
-    color: #94A3B8;
-    font-size: 12px;
-}
-QLineEdit {
-    background-color: #111319;
-    color: #F8FAFC;
-    border: 1px solid #333A4E;
-    border-radius: 6px;
-    padding: 7px 10px;
-    font-size: 13px;
-}
-QLineEdit:focus {
-    border-color: #3B82F6;
-}
-QPushButton {
-    background-color: #232734;
-    color: #E2E8F0;
-    border: 1px solid #343B4E;
-    border-radius: 6px;
-    padding: 6px 14px;
-}
-QPushButton:hover {
-    background-color: #2E3446;
-}
-QPushButton#SaveBtn {
-    background-color: #2563EB;
-    color: #FFFFFF;
-    border: 1px solid #3B82F6;
-    font-weight: 600;
-}
-QPushButton#SaveBtn:hover {
-    background-color: #3B82F6;
-}
-QPushButton#DangerBtn {
-    background-color: #3B1B20;
-    color: #FCA5A5;
-    border: 1px solid #7F1D1D;
-}
-QPushButton#DangerBtn:hover {
-    background-color: #56212A;
-}
-"""
+from global_rewriter.ui.theme import build_menu_qss, current_palette, theme_events
 
 
-class ApiKeyDialog(QDialog):
-    """Modal dark dialog for saving or clearing the API Key in Windows Credential Manager."""
+class ApiKeyDialog(ThemedDialog):
+    """Modal dialog for saving or clearing the API Key in Windows Credential Manager."""
 
     def __init__(self, parent=None, *, base_url: str = ApiConfig.base_url) -> None:
         super().__init__(parent)
         self._base_url = base_url
         self.setWindowTitle(f"{APP_NAME} — {tr('set_key')}")
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint | Qt.WindowStaysOnTopHint)
         self.setMinimumWidth(480)
-        self.setStyleSheet(DARK_DIALOG_STYLESHEET)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)
@@ -190,8 +108,6 @@ class ApiKeyDialog(QDialog):
         layout.addLayout(btn_row)
 
         language_events.changed.connect(self.retranslate)
-        self.winId()
-        apply_win11_dark_rounded(int(self.winId()))
 
     def retranslate(self) -> None:
         self.setWindowTitle(f"{APP_NAME} — {tr('set_key')}")
@@ -210,12 +126,12 @@ class ApiKeyDialog(QDialog):
     def _on_save(self) -> None:
         val = self._input.text().strip()
         if not val:
-            QMessageBox.warning(self, APP_NAME, tr("key_required"))
+            show_notice(self, APP_NAME, tr("key_required"), kind="warning")
             return
         try:
             set_api_key(val, self._base_url)
         except Exception:
-            QMessageBox.critical(self, APP_NAME, tr("key_save_error"))
+            show_notice(self, APP_NAME, tr("key_save_error"), kind="error")
             return
         self.accept()
 
@@ -223,26 +139,9 @@ class ApiKeyDialog(QDialog):
         try:
             delete_api_key(self._base_url)
         except Exception:
-            QMessageBox.critical(self, APP_NAME, tr("key_clear_error"))
+            show_notice(self, APP_NAME, tr("key_clear_error"), kind="error")
             return
         self.accept()
-
-
-def ask_plaintext_action(can_move: bool, base_url: str) -> str:
-    """Default to leaving the file untouched, including when the window is dismissed."""
-    box = QMessageBox(QMessageBox.Warning, APP_NAME, tr("plaintext_question"))
-    box.setTextFormat(Qt.PlainText)
-    if can_move:
-        box.setInformativeText(tr("plaintext_destination", origin=endpoint_origin(base_url)))
-    move = box.addButton(tr("plaintext_move"), QMessageBox.AcceptRole) if can_move else None
-    remove = box.addButton(tr("plaintext_only" if can_move else "plaintext_remove"), QMessageBox.DestructiveRole)
-    keep = box.addButton(tr("plaintext_keep"), QMessageBox.RejectRole)
-    box.setDefaultButton(keep)
-    box.setEscapeButton(keep)
-    box.exec_()
-    if move is not None and box.clickedButton() is move:
-        return "move"
-    return "remove" if box.clickedButton() is remove else "keep"
 
 
 class TrayManager(QObject):
@@ -287,11 +186,9 @@ class TrayManager(QObject):
         self._tray.setToolTip(f"{APP_NAME} — {tr('idle')}")
 
         self._menu = QMenu()
-        self._menu.setStyleSheet(DARK_MENU_STYLESHEET)
 
         # 1. Current Mode (Radio submenu)
         self._mode_menu = self._menu.addMenu(tr("mode"))
-        self._mode_menu.setStyleSheet(DARK_MENU_STYLESHEET)
         self._mode_group = QActionGroup(self._menu)
         self._mode_group.setExclusive(True)
         self._mode_actions: dict[str, QAction] = {}
@@ -305,7 +202,6 @@ class TrayManager(QObject):
             self._mode_actions[mode_key] = act
 
         self._language_menu = self._menu.addMenu(tr("language"))
-        self._language_menu.setStyleSheet(DARK_MENU_STYLESHEET)
         self._language_group = QActionGroup(self._menu)
         self._language_group.setExclusive(True)
         self._language_actions: dict[str, QAction] = {}
@@ -394,11 +290,18 @@ class TrayManager(QObject):
         self._vocab_count = 0
         self.retranslate()
         language_events.changed.connect(self.retranslate)
+        self._apply_theme()
+        theme_events.changed.connect(self._apply_theme)
         self._tray.setContextMenu(self._menu)
         if show_tray:
             self._tray.show()
         else:
             logging.getLogger(__name__).info("Tray initialized visible=%s", self._tray.isVisible())
+
+    def _apply_theme(self) -> None:
+        style = build_menu_qss(current_palette())
+        for menu in (self._menu, self._mode_menu, self._language_menu):
+            menu.setStyleSheet(style)
 
     def set_ocr(self, enabled: bool, shortcut: str) -> None:
         self._ocr_enabled = enabled

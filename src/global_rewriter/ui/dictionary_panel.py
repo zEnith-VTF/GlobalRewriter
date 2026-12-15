@@ -7,13 +7,14 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from global_rewriter import APP_NAME
 from global_rewriter.config import DictionaryConfig
 from global_rewriter.ecdict_store import ECDictStore, PackError
 from global_rewriter.i18n import Message, render, tr
+from global_rewriter.ui.dialogs import ask_confirm
 
 
 class DictionaryPanel(QWidget):
@@ -88,8 +89,7 @@ class DictionaryPanel(QWidget):
             self.start(source=Path(name))
 
     def _remove(self) -> None:
-        answer = QMessageBox.question(self, APP_NAME, tr("dict_remove_confirm"), defaultButton=QMessageBox.No)
-        if answer != QMessageBox.Yes:
+        if not ask_confirm(self, APP_NAME, tr("dict_remove_confirm"), confirm_text=tr("dict_remove"), danger=True):
             return
         try:
             self.store.remove()

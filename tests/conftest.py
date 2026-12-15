@@ -5,16 +5,23 @@ from unittest.mock import Mock
 import pytest
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QDesktopServices
-from PyQt5.QtWidgets import QDialog, QFileDialog, QMessageBox, QSystemTrayIcon, QWidget
+from PyQt5.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QSystemTrayIcon, QWidget
 
 from global_rewriter import secrets_store
 from global_rewriter.logging_setup import clear_registered_secrets
 
 
+@pytest.fixture(scope="session", autouse=True)
+def qt_application():
+    # QApplication teardown deletes every QObject, including the process-wide theme bus.
+    return QApplication.instance() or QApplication([])
+
+
 @pytest.fixture(autouse=True)
 def isolate_desktop(monkeypatch):
     """Keep Windows QPA metrics and logical Qt visibility, but never map a top-level window."""
-    from global_rewriter.ui import floating_icon, screenshot_overlay, status_pill
+    from global_rewriter.ui import floating_icon, screenshot_overlay, status_pill, theme
+    from global_rewriter.ui.dialogs import ThemedMessageDialog
     from global_rewriter.ui.popup import window
 
     def noop(*args, **kwargs):
@@ -23,6 +30,7 @@ def isolate_desktop(monkeypatch):
     def forbidden_capture(*args):
         pytest.fail("Inject a synthetic QImage instead of capturing the desktop")
 
+    monkeypatch.setattr(theme, "winreg", None)
     monkeypatch.setattr(screenshot_overlay, "_bitblt", forbidden_capture)
     monkeypatch.setattr(screenshot_overlay, "_place_overlay", noop)
     monkeypatch.setattr(screenshot_overlay, "get_cursor_physical_pos", lambda: (0, 0))
@@ -69,6 +77,13 @@ def isolate_desktop(monkeypatch):
         unexpected.append("QFileDialog")
         return "", ""
 
+    def cancel_themed(dialog):
+        unexpected.append("ThemedMessageDialog")
+        dialog.reject()
+        return QDialog.Rejected
+
+    for method in ("exec_", "exec", "open"):
+        monkeypatch.setattr(ThemedMessageDialog, method, cancel_themed)
     for method in ("exec_", "critical", "information", "question", "warning"):
         monkeypatch.setattr(QMessageBox, method, cancel_message)
     for method in ("getOpenFileName", "getSaveFileName"):

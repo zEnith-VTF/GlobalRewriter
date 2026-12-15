@@ -102,6 +102,11 @@ _COPY = {
     "clear_saved": ("清除已保存的 Key", "Clear saved key"),
     "save": ("保存", "Save"),
     "cancel": ("取消", "Cancel"),
+    "ok": ("确定", "OK"),
+    "confirm": ("确认", "Confirm"),
+    "info": ("提示", "Information"),
+    "warning": ("警告", "Warning"),
+    "error": ("错误", "Error"),
     "key_required": ("请输入有效的 API Key。", "Enter a valid API key."),
     "key_save_error": (
         "无法保存 API Key。请检查 Windows 凭据管理器。",

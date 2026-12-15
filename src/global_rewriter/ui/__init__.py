@@ -1,1 +1,1 @@
-"""PyQt5 dark-themed UI components for GlobalRewriter."""
+"""Themed PyQt5 components for GlobalRewriter."""

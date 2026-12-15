@@ -6,6 +6,8 @@ import difflib
 import html
 import re
 
+from global_rewriter.ui.theme import current_palette
+
 # Split into words, CJK single characters, whitespace runs, or punctuation for clean diffs.
 _TOKEN_RE = re.compile(r"[A-Za-z0-9'’\-]+|[\u4e00-\u9fff]|[^\S\r\n]+|\r?\n|[^\w\s]", re.UNICODE)
 
@@ -20,6 +22,7 @@ def _escape_tokens(tokens: list[str]) -> str:
 
 def render_inline_diff_html(original: str, revised: str) -> str:
     """Render clean word-level inline diff HTML (red strikethrough + green additions)."""
+    palette = current_palette()
     font_stack = "'Segoe UI', 'Microsoft YaHei UI', sans-serif"
     orig_tokens = tokenize_for_diff(original)
     rev_tokens = tokenize_for_diff(revised)
@@ -30,27 +33,22 @@ def render_inline_diff_html(original: str, revised: str) -> str:
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             parts.append(_escape_tokens(rev_tokens[j1:j2]))
-        elif tag == "delete":
-            del_html = _escape_tokens(orig_tokens[i1:i2])
+            continue
+        if tag in ("delete", "replace"):
             parts.append(
-                f'<span style="background-color: #462226; color: #F87171; '
-                f'text-decoration: line-through;">{del_html}</span>'
+                f'<span style="background-color: {palette.diff_del_bg}; color: {palette.diff_del_fg}; '
+                f'text-decoration: line-through;">{_escape_tokens(orig_tokens[i1:i2])}</span>'
             )
-        elif tag == "insert":
-            ins_html = _escape_tokens(rev_tokens[j1:j2])
+        if tag == "replace":
+            parts.append(" ")
+        if tag in ("insert", "replace"):
             parts.append(
-                f'<span style="background-color: #1D3B2A; color: #4ADE80;">{ins_html}</span>'
-            )
-        elif tag == "replace":
-            del_html = _escape_tokens(orig_tokens[i1:i2])
-            ins_html = _escape_tokens(rev_tokens[j1:j2])
-            parts.append(
-                f'<span style="background-color: #462226; color: #F87171; '
-                f'text-decoration: line-through;">{del_html}</span> '
-                f'<span style="background-color: #1D3B2A; color: #4ADE80;">{ins_html}</span>'
+                f'<span style="background-color: {palette.diff_ins_bg}; color: {palette.diff_ins_fg};">'
+                f'{_escape_tokens(rev_tokens[j1:j2])}</span>'
             )
 
     return (
         f'<div style="font-family: {font_stack}; font-size: 15px; '
-        f'line-height: 150%; color: #F4F5F7;">{"".join(parts)}</div>'
+        f'line-height: 150%; color: {palette.text_primary}; background-color: {palette.bg_base};">'
+        f'{"".join(parts)}</div>'
     )

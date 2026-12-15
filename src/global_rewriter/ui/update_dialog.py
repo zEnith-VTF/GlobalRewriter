@@ -4,28 +4,21 @@ from __future__ import annotations
 
 from PyQt5.QtCore import Qt, QUrl
 from PyQt5.QtGui import QDesktopServices
-from PyQt5.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
+from PyQt5.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
 from global_rewriter import APP_NAME
 from global_rewriter.clipboard_win import ClipboardManager
 from global_rewriter.i18n import Message, language_events, render, tr
-from global_rewriter.ui.settings_dialog import SETTINGS_DARK_QSS
+from global_rewriter.ui.dialogs import ThemedDialog
 from global_rewriter.update_checker import RELEASES_PAGE_URL, SCOOP_UPDATE_CMD, UpdateInfo, is_release_url
-from global_rewriter.win32_dpi import apply_win11_dark_rounded
 
 
-class UpdateDialog(QDialog):
+class UpdateDialog(ThemedDialog):
     def __init__(self, result: UpdateInfo | Message, clipboard: ClipboardManager, parent=None):
         super().__init__(parent)
         self._clipboard = clipboard
         self._info = result if isinstance(result, UpdateInfo) else None
         self._status = "" if self._info else result
-        self.setWindowFlags((self.windowFlags() & ~Qt.WindowContextHelpButtonHint) | Qt.WindowStaysOnTopHint)
-        self.setStyleSheet(SETTINGS_DARK_QSS + """
-            QLabel#Version { color: #91BDFF; font-size: 21px; font-weight: 600; }
-            QPlainTextEdit { background: #191B1F; color: #ECEEF0; border: 1px solid #393D45;
-                             border-radius: 8px; padding: 10px; font-size: 13px; }
-        """)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
@@ -72,8 +65,6 @@ class UpdateDialog(QDialog):
         self.retranslate()
         language_events.changed.connect(self.retranslate)
         self.resize(520, 370 if self._info else 165)
-        self.winId()
-        apply_win11_dark_rounded(int(self.winId()), border_rgb=(55, 57, 62))
 
     def retranslate(self) -> None:
         self._title.setText(tr("update_available" if self._info else "update_check"))
