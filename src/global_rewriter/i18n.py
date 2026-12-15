@@ -138,6 +138,14 @@ _COPY = {
     "card_model": ("服务端点与模型", "Endpoint and model"),
     "card_auth": ("认证与网络", "Authentication and network"),
     "pending_clear": ("保存后将清除凭据", "Saving will remove the stored credential."),
+    "settings_save_error": (
+        "设置未保存。请检查配置与状态文件的写入权限。",
+        "Settings were not saved. Check write access to the configuration and state files.",
+    ),
+    "startup_save_error": (
+        "无法更改开机自启，设置未保存。",
+        "Could not change startup behavior. Settings were not saved.",
+    ),
     "undo_clear": ("撤销清除", "Undo clear"),
     "key_replace": ("输入新 Key 可取消清除", "Enter a key to replace it"),
     "card_dictionary": ("离线词库", "Offline dictionary"),

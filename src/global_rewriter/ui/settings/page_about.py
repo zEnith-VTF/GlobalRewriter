@@ -31,7 +31,7 @@ class AboutPage:
         self._open_cfg_btn = button("open_advanced")
         self._open_cfg_btn.clicked.connect(self.open_config_file_requested.emit)
         self._reload_btn = button("reload")
-        self._reload_btn.clicked.connect(self._reload_settings)
+        self._reload_btn.clicked.connect(self.request_reload)
         actions = row(self._open_cfg_btn, self._reload_btn)
         actions.addStretch()
         tools.body.addLayout(actions)
@@ -41,7 +41,7 @@ class AboutPage:
         tools.body.addWidget(label("diagnostics_notice", "SubHint", wrap=True))
         page.addWidget(tools)
 
-    def _reload_settings(self):
+    def request_reload(self):
         # End the modal draft first. The controller reloads once exec_ has returned.
         if not self._dictionary_panel.busy:
             self.reject()

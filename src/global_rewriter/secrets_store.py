@@ -6,6 +6,8 @@ import hashlib
 import logging
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import httpx
 import keyring
@@ -180,6 +182,28 @@ def delete_api_key(base_url: str = ApiConfig.base_url) -> None:
             logger.info("Provider credential removed")
         except PasswordDeleteError:
             pass
+
+
+@contextmanager
+def verified_credential_change(base_url: str, expected: str) -> Iterator[None]:
+    """Verify the actual provider slot even when an environment override is active."""
+    slot = provider_slot_for_url(base_url)
+    if not slot:
+        raise ValueError(tr("need_url"))
+    with _LOCK:
+        previous = _read(slot)
+        try:
+            yield
+            if _read(slot) != expected:
+                raise KeyringError("Credential change could not be verified")
+        except Exception:
+            # Some backends can report an error after updating their persistent value.
+            if _read(slot) != previous:
+                if previous:
+                    _verified_write(slot, previous)
+                else:
+                    keyring.delete_password(KEYRING_SERVICE, slot)
+            raise
 
 
 def mask_api_key(api_key: str | None) -> str:

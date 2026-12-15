@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from global_rewriter import APP_NAME
 from global_rewriter.autostart import is_autostart_enabled, set_autostart_enabled
 from global_rewriter.clipboard_win import ClipboardManager
 from global_rewriter.config import (
-    UiState, get_config_path, get_state_path, load_config, load_state, save_state,
+    AppConfig, UiState, get_config_path, get_state_path, load_config, load_state, save_state,
     scrub_plaintext_api_key_in_config, update_api_settings_in_config, update_ui_settings_in_config,
 )
 from global_rewriter.diagnostics import build_redacted_diagnostics
@@ -421,6 +422,11 @@ class AppController(QObject):
         self._rewrite_flow.replace_from_popup(self, replacement_text)
 
     def _on_hotkey_main(self, action: str) -> None:
+        settings = self._settings_dialog
+        if settings is not None and settings.capture_registered_hotkey(
+            getattr(self._config.hotkeys, action, "")
+        ) is True:
+            return
         if action == "screenshot_ocr":
             if not self._paused and self._config.ocr.enabled and self._config.hotkeys.screenshot_ocr:
                 self.screenshot_ocr_requested.emit()
@@ -557,19 +563,39 @@ class AppController(QObject):
             self._update_dialog.deleteLater()
             self._update_dialog = None
 
-    def _on_open_settings(self) -> None:
+    def _on_open_settings(self, initial_page: str = "model") -> None:
+        if self._settings_dialog is not None:
+            self._settings_dialog.select_page(initial_page)
+            self._settings_dialog.raise_()
+            return
         local = self._local_credential
+        startup = not self._diagnostic_mode and is_autostart_enabled()
+        saved = None
+        reload_requested = False
+
+        def persist(dialog):
+            nonlocal saved
+            saved = self._persist_settings(dialog, startup)
+
+        def request_reload():
+            nonlocal reload_requested
+            reload_requested = True
+
         dlg = SettingsDialog(
-            self._config.api,
-            ui_config=self._config.ui,
-            ocr_config=self._config.ocr,
-            ocr_shortcut=self._config.hotkeys.screenshot_ocr,
-            dictionary_config=self._config.dictionary,
-            offline_store=self._offline_dict,
+            self._config.api, initial_page=initial_page, save_handler=persist,
+            ui_config=self._config.ui, ocr_config=self._config.ocr, hotkeys=self._config.hotkeys,
+            floating_icon=self._config.floating_icon, floating_enabled=self.floating_enabled,
+            alt_only=self.alt_only, double_click_auto_translate=self.double_click_auto_translate,
+            autostart_enabled=startup, vocab_count=self._dict_store.favorite_count(),
+            target_languages=self._config.translation.target_languages,
+            dictionary_config=self._config.dictionary, offline_store=self._offline_dict,
             local_api_key=local[1] if local and local[0] == self._config.api.base_url else None,
         )
         dlg.open_config_file_requested.connect(self._on_open_config)
         dlg.check_updates_requested.connect(self._check_updates)
+        dlg.export_vocab_requested.connect(self._on_export_vocab)
+        dlg.export_diagnostics_requested.connect(self._on_export_diagnostics)
+        dlg.reload_config_requested.connect(request_reload)
         self._settings_dialog = dlg
         if self._update_stop is not None:
             dlg.set_update_status(Message("update_checking"), busy=True)
@@ -581,61 +607,100 @@ class AppController(QObject):
                 self._update_stop.set()
             if self._update_dialog is not None and self._update_dialog.parent() is dlg:
                 self._update_dialog.reject()
-        if accepted:
-            try:
-                update_api_settings_in_config(
-                    base_url=dlg.result_base_url,
-                    model=dlg.result_model,
-                    proxy=dlg.result_proxy,
-                    config_path=self._config_path,
-                    online_pronunciation=dlg.result_online_pronunciation,
-                    offline_enabled=dlg.result_offline_enabled,
-                    ocr=dlg.result_ocr,
-                    ui_language=dlg.result_ui_language,
-                    dictionary_language=dlg.result_dictionary_language,
-                )
-            except Exception:
-                self._tray.notify(APP_NAME, tr("save_error"), is_error=True)
-                return
+        if reload_requested:
+            self._on_reload_config()
+        elif accepted and saved is not None:
+            self._apply_settings(dlg, *saved)
 
+    @staticmethod
+    def _restore_settings_file(path: Path, original: bytes | None, written: bytes) -> None:
+        """Compensate only our own writes. Never overwrite a concurrent external change."""
+        if original is not None:
+            atomic_write(path, original, expected=written)
+        elif path.read_bytes() == written and not path.is_symlink():
+            # The failed save created this state file. Preserve first-run semantics.
+            path.unlink()
+
+    def _persist_settings(self, dlg: SettingsDialog, startup: bool) -> tuple[AppConfig, UiState]:
+        """Commit the draft before accepting the dialog, with credentials as the last step."""
+        floating = dlg.result_floating_icon
+        state = replace(
+            self._state, floating_enabled=floating.enabled, alt_only=floating.alt_only,
+            double_click_auto_translate=floating.double_click_auto_translate,
+        )
+        config_before = self._config_path.read_bytes()
+        state_before = self._state_path.read_bytes() if self._state_path.exists() else None
+        with ExitStack() as rollback:
+            update_api_settings_in_config(
+                base_url=dlg.result_base_url, model=dlg.result_model, proxy=dlg.result_proxy,
+                config_path=self._config_path, online_pronunciation=dlg.result_online_pronunciation,
+                offline_enabled=dlg.result_offline_enabled, ocr=dlg.result_ocr,
+                ui_language=dlg.result_ui_language, dictionary_language=dlg.result_dictionary_language,
+                theme=dlg.result_theme, hotkeys=dlg.result_hotkeys,
+                floating_icon={
+                    "enabled": floating.enabled, "alt_only": floating.alt_only,
+                    "double_click_auto_translate": floating.double_click_auto_translate,
+                    "blacklist_processes": sorted(floating.blacklist_processes),
+                },
+            )
+            rollback.callback(self._restore_settings_file, self._config_path, config_before,
+                              self._config_path.read_bytes())
             new_cfg, _ = load_config(self._config_path)
-            self._local_credential = None
-            if is_loopback_url(new_cfg.api.base_url) and dlg.result_local_api_key:
-                self._local_credential = (new_cfg.api.base_url, dlg.result_local_api_key)
-            api_changed = new_cfg.api != self._config.api
-            language_changed = (
-                new_cfg.ui.ui_language != self._config.ui.ui_language
-                or new_cfg.ui.dictionary_language != self._config.ui.dictionary_language
+            if not new_cfg.loaded_from_disk or new_cfg.schema_version != CURRENT_CONFIG_SCHEMA_VERSION:
+                raise ValueError("Saved configuration cannot be read")
+            if not save_state(state, self._state_path):
+                raise OSError("Cannot save settings state")
+            rollback.callback(self._restore_settings_file, self._state_path, state_before,
+                              self._state_path.read_bytes())
+            if dlg.result_autostart_enabled != startup:
+                if set_autostart_enabled(dlg.result_autostart_enabled) != dlg.result_autostart_enabled:
+                    raise OSError(Message("startup_save_error"))
+                rollback.callback(set_autostart_enabled, startup)
+            dlg.commit_credential()
+            rollback.pop_all()
+        return new_cfg, state
+
+    def _apply_settings(self, dlg: SettingsDialog, new_cfg: AppConfig, state: UiState) -> None:
+        previous = self._config
+        self._local_credential = None
+        if is_loopback_url(new_cfg.api.base_url) and dlg.result_local_api_key:
+            self._local_credential = (new_cfg.api.base_url, dlg.result_local_api_key)
+        language_changed = (
+            new_cfg.ui.ui_language != previous.ui.ui_language
+            or new_cfg.ui.dictionary_language != previous.ui.dictionary_language
+        )
+        refresh_ocr = new_cfg.ocr != previous.ocr or new_cfg.hotkeys != previous.hotkeys
+        if refresh_ocr or new_cfg.api.base_url != previous.api.base_url:
+            self._ocr_flow.cancel()
+        self._config, self._state = new_cfg, state
+        self._tray.sync_toggles(
+            active_mode=state.active_mode, floating_enabled=self.floating_enabled, alt_only=self.alt_only,
+            double_click_translate=self.double_click_auto_translate, autostart_enabled=dlg.result_autostart_enabled,
+        )
+        self._tray.set_hotkey_language(new_cfg.hotkeys.output_language)
+        self._tray.set_ocr(new_cfg.ocr.enabled, new_cfg.hotkeys.screenshot_ocr)
+        self._hooks.selection_enabled = self._selection_hook_needed
+        if not self.floating_enabled or previous.floating_icon != new_cfg.floating_icon:
+            self._floating_icon.dismiss()
+            self._hooks.icon_visible = False
+        self._migrate_configured_key()
+        if new_cfg.api != previous.api:
+            self._llm.update_config(new_cfg.api)
+        conflicts = []
+        if refresh_ocr and not self._diagnostic_mode:
+            conflicts = self._hooks.reload_hotkeys(self._hotkey_map())
+        if conflicts:
+            self._tray.notify(tr("hotkey_conflict"), "\n".join(map(render, conflicts)), is_error=True)
+        else:
+            self._tray.notify(APP_NAME, tr("saved", model=new_cfg.api.model), is_error=False)
+        if (
+            self._popup.isVisible() and not language_changed
+            and (self._last_popup_had_key_error or dlg.api_key_changed)
+        ):
+            self._start_popup_generation(
+                self._popup.active_tab, self._popup.current_target_language, self._popup.current_write_tone,
+                force_refresh=True,
             )
-            refresh_ocr = new_cfg.ocr != self._config.ocr or new_cfg.hotkeys != self._config.hotkeys
-            if refresh_ocr or new_cfg.api.base_url != self._config.api.base_url:
-                self._ocr_flow.cancel()
-            self._config = new_cfg
-            if refresh_ocr:
-                self._tray.set_ocr(new_cfg.ocr.enabled, new_cfg.hotkeys.screenshot_ocr)
-                if not self._diagnostic_mode and (conflicts := self._hooks.reload_hotkeys(self._hotkey_map())):
-                    self._tray.notify(tr("hotkey_conflict"), "\n".join(map(render, conflicts)), is_error=True)
-            set_theme(self._config.ui.theme)
-            set_language(new_cfg.ui.ui_language)
-            self._migrate_configured_key()
-            if api_changed:
-                self._llm.update_config(new_cfg.api)
-            self._tray.notify(
-                APP_NAME,
-                tr("saved", model=new_cfg.api.model),
-                is_error=False,
-            )
-            if (
-                self._popup.isVisible()
-                and not language_changed
-                and (self._last_popup_had_key_error or dlg.api_key_changed)
-            ):
-                self._start_popup_generation(
-                    self._popup.active_tab,
-                    self._popup.current_target_language,
-                    self._popup.current_write_tone,
-                    force_refresh=True,
-                )
 
     def _on_open_config(self) -> None:
         try:
@@ -644,6 +709,9 @@ class AppController(QObject):
             self._tray.notify(APP_NAME, tr("open_error"), is_error=True)
 
     def _on_reload_config(self) -> None:
+        if self._settings_dialog is not None:
+            self._settings_dialog.request_reload()
+            return
         new_cfg, warnings = load_config(self._config_path)
         if new_cfg.ocr != self._config.ocr or new_cfg.api.base_url != self._config.api.base_url:
             self._ocr_flow.cancel()

@@ -12,6 +12,7 @@ from global_rewriter.i18n import Message, render, tr
 from global_rewriter.llm_client import LLMClient, LLMError, is_loopback_url
 from global_rewriter.secrets_store import (
     ENV_VAR_NAME, delete_api_key, get_api_key, mask_api_key, provider_slot_for_url, set_api_key,
+    verified_credential_change,
 )
 from global_rewriter.ui.settings.widgets import Combo, SettingsCard, button, label, row
 
@@ -93,11 +94,22 @@ class ModelPage:
         actions = row(self._test_btn, self._status_label)
         actions.setStretch(1, 1)
         auth.body.addLayout(actions)
+        self._probe_revision = 0
+        self._fetch_revision = self._test_revision = None
+        for field in (self._base_url_edit, self._key_edit, self._proxy_edit):
+            field.textChanged.connect(self._probe_inputs_changed)
+        self._model_combo.currentTextChanged.connect(self._probe_inputs_changed)
         self._base_url_edit.textChanged.connect(self._on_endpoint_changed)
         self._preset_combo.currentIndexChanged.connect(self._on_preset_changed)
         self._refresh_key_status()
         self._sig_models_loaded.connect(self._on_models_loaded)
         self._sig_test_done.connect(self._on_test_done)
+
+    def _probe_inputs_changed(self):
+        # A slow reply from an earlier endpoint must not overwrite the new draft.
+        self._probe_revision += 1
+        if self._status_message:
+            self._set_status("")
 
     @staticmethod
     def _preset_index(url):
@@ -128,7 +140,6 @@ class ModelPage:
         with QSignalBlocker(self._preset_combo):
             self._preset_combo.setCurrentIndex(self._preset_index(url))
         self._refresh_key_status()
-        self._set_status("")
 
     def _refresh_key_status(self) -> None:
         url = self._base_url_edit.text()
@@ -159,6 +170,7 @@ class ModelPage:
             self._show_key_status()
 
     def _on_clear_key(self):
+        self._probe_inputs_changed()
         if self._pending_clear:
             self._pending_clear = False
             self._key_edit.setText(self._before_clear)
@@ -172,12 +184,17 @@ class ModelPage:
         self._update_dirty()
 
     def commit_credential(self):
-        if self._local:
+        if self._local or not self.api_key_changed:
             return
-        if self._pending_clear:
-            delete_api_key(self.result_base_url)
-        elif value := self._key_edit.text().strip():
-            set_api_key(value, self.result_base_url)
+        value = "" if self._pending_clear else self._key_edit.text().strip()
+        try:
+            with verified_credential_change(self.result_base_url, value):
+                if self._pending_clear:
+                    delete_api_key(self.result_base_url)
+                else:
+                    set_api_key(value, self.result_base_url)
+        except Exception as exc:
+            raise ValueError(Message("key_clear_error" if self._pending_clear else "key_save_error")) from exc
 
     def _populate_models(self, models: tuple[str, ...] | list[str], selected: str) -> None:
         self._model_combo.clear()
@@ -230,6 +247,7 @@ class ModelPage:
         proxy = self._proxy_edit.text().strip()
 
         self._fetch_btn.setEnabled(False)
+        self._fetch_revision = self._probe_revision
         self._set_status(Message("fetching"), "info")
 
         def _worker() -> None:
@@ -245,6 +263,9 @@ class ModelPage:
 
     def _on_models_loaded(self, models: list[str], error_msg: str) -> None:
         self._fetch_btn.setEnabled(True)
+        revision, self._fetch_revision = self._fetch_revision, None
+        if revision is not None and revision != self._probe_revision:
+            return
         if error_msg:
             self._set_status(error_msg, "err")
             return
@@ -265,6 +286,7 @@ class ModelPage:
         proxy = self._proxy_edit.text().strip()
 
         self._test_btn.setEnabled(False)
+        self._test_revision = self._probe_revision
         self._set_status(Message("testing"), "info")
 
         def _worker() -> None:
@@ -280,4 +302,7 @@ class ModelPage:
 
     def _on_test_done(self, ok: bool, msg: str) -> None:
         self._test_btn.setEnabled(True)
+        revision, self._test_revision = self._test_revision, None
+        if revision is not None and revision != self._probe_revision:
+            return
         self._set_status(msg, "ok" if ok else "err")

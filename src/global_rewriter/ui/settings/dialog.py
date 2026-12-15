@@ -16,7 +16,7 @@ from global_rewriter.config import (
     DEFAULT_TARGET_LANGUAGES, ApiConfig, DictionaryConfig, FloatingIconConfig, HotkeyConfig, OcrConfig, UiConfig,
 )
 from global_rewriter.ecdict_store import ECDictStore
-from global_rewriter.i18n import language_events, render, set_language, tr
+from global_rewriter.i18n import Message, language_events, render, set_language, tr
 from global_rewriter.llm_client import is_loopback_url
 from global_rewriter.ui.dialogs import ThemedDialog
 from global_rewriter.ui.icons import render_brand_pixmap
@@ -287,6 +287,14 @@ class SettingsDialog(ThemedDialog, ModelPage, DictionaryPage, OcrPage, GeneralPa
             set_theme(self._original_theme)
             set_language(self._original_language)
 
+    def capture_registered_hotkey(self, shortcut: str) -> bool:
+        # RegisterHotKey consumes these combinations before Qt can send a QKeyEvent.
+        for edit in (*self._hotkey_edits.values(), self._ocr_shortcut):
+            if edit.recording and edit.isVisible():
+                edit.setText(shortcut)
+                return True
+        return False
+
     def _pack_busy_changed(self, busy):
         self._save_btn.setEnabled(not busy)
         self._reload_btn.setEnabled(not busy)
@@ -308,7 +316,7 @@ class SettingsDialog(ThemedDialog, ModelPage, DictionaryPage, OcrPage, GeneralPa
         if not draft.api.base_url or not draft.api.model:
             self._rollback_preview()
             self.select_page("model")
-            self._set_status(tr("need_url" if not draft.api.base_url else "need_model"), "err")
+            self._set_status(Message("need_url" if not draft.api.base_url else "need_model"), "err")
             self._scroll.ensureWidgetVisible(self._status_label)
             return
         if self._check_hotkeys():
@@ -325,10 +333,11 @@ class SettingsDialog(ThemedDialog, ModelPage, DictionaryPage, OcrPage, GeneralPa
                 self._save_handler(self)
             else:
                 self.commit_credential()
-        except Exception:
+        except Exception as exc:
             self._rollback_preview()
             self.select_page("model")
-            self._set_status(tr("save_error"), "err")
+            error = exc.args[0] if exc.args and isinstance(exc.args[0], Message) else Message("settings_save_error")
+            self._set_status(error, "err")
             self._scroll.ensureWidgetVisible(self._status_label)
             return
         self._previewing = False

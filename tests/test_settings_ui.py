@@ -1,14 +1,18 @@
 """Exercise real Qt settings pages against offline fixtures, including fractional scale."""
 
-from unittest.mock import Mock
+import json
+import tomllib
+from unittest.mock import Mock, call
 
 import pytest
 from PyQt5.QtCore import QCoreApplication, QEvent, Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QPushButton, QStyle, QStyleOptionComboBox
 
-from global_rewriter import i18n, secrets_store
-from global_rewriter.config import ApiConfig, HotkeyConfig, OcrConfig, UiConfig
+from global_rewriter import controller, i18n, secrets_store
+from global_rewriter.config import (
+    ApiConfig, HotkeyConfig, OcrConfig, UiConfig, load_config, update_ui_settings_in_config,
+)
 from global_rewriter.ui.settings import SettingsDialog, page_model, page_ocr
 from global_rewriter.ui.settings.dialog import PAGES
 from global_rewriter.ui.settings.widgets import SettingsCard
@@ -208,6 +212,22 @@ def test_ocr_progressive_disclosure_and_custom_language(create):
     assert dialog.result_ocr.language == "es-419"
 
 
+def test_stale_model_and_connection_results_do_not_replace_edited_draft(create, monkeypatch):
+    dialog = create()
+    thread = Mock()
+    monkeypatch.setattr(page_model, "threading", thread)
+    dialog._fetch_btn.click()
+    dialog._test_btn.click()
+    assert thread.Thread.return_value.start.call_count == 2
+    dialog._base_url_edit.setText("https://example.test/v1")
+    dialog._model_combo.setCurrentText("new-model")
+    dialog._on_models_loaded(["previous-model"], "")
+    dialog._on_test_done(True, "old status")
+    assert dialog._model_combo.currentText() == "new-model"
+    assert not dialog._status_label.text()
+    assert dialog._fetch_btn.isEnabled() and dialog._test_btn.isEnabled()
+
+
 def test_record_validate_escape_and_reset(create, qt_application):
     dialog = create(initial_page="general")
     edit = dialog._hotkey_edits["idiomatic"]
@@ -260,3 +280,205 @@ def test_immediate_operations_do_not_accept_draft(create):
     dialog._reload_btn.click()
     reload_requested.assert_called_once_with()
     assert not dialog.isVisible() and theme_events.preference == "dark"
+
+
+@pytest.fixture
+def ctrl(tmp_path, monkeypatch):
+    monkeypatch.setattr(controller, "is_autostart_enabled", Mock(return_value=False))
+    monkeypatch.setattr(controller, "set_autostart_enabled", Mock(side_effect=lambda enabled: enabled))
+    config = tmp_path / "config.toml"
+    state = tmp_path / "state.json"
+    update_ui_settings_in_config("zh-CN", config_path=config, theme="dark")
+    state.write_text(json.dumps({
+        "schema_version": 2, "floating_enabled": True, "alt_only": False, "double_click_auto_translate": True,
+        "legacy_key_slot": "done", "extension": 17,
+    }), encoding="utf8")
+    secrets_store.set_api_key("fixture-original", URL)
+    instance = controller.AppController(
+        config, state, llm_client=Mock(), uia_worker=Mock(), clipboard=Mock(), start_hooks=False, show_tray=False,
+    )
+    instance._tray.notify = Mock()
+    instance._hooks.reload_hotkeys = Mock(return_value=[])
+    try:
+        yield instance
+    finally:
+        instance.shutdown()
+
+
+def test_single_save_updates_all_live_services(ctrl, monkeypatch):
+    update = Mock(wraps=controller.update_api_settings_in_config)
+    monkeypatch.setattr(controller, "update_api_settings_in_config", update)
+    ctrl._dict_store.favorite_count = Mock(return_value=53)
+    ctrl._hooks.icon_visible = True
+    ctrl._floating_icon.dismiss = Mock()
+    ctrl._hooks.reload_hotkeys.return_value = [i18n.Message("shortcut_taken", shortcut="Alt+7")]
+
+    def edit(dialog):
+        assert dialog.current_page == "general"
+        assert "53" in dialog._vocab_label.text()
+        assert dialog._floating_enabled.isChecked() and not dialog._alt_only.isChecked()
+        assert dialog._double_click.isChecked() and not dialog._autostart.isChecked()
+        dialog._floating_enabled.click()
+        dialog._alt_only.click()
+        dialog._double_click.click()
+        dialog._autostart.click()
+        dialog._blacklist_edit.setPlainText(" GAME.exe, game.exe\nAPP.EXE， Test.exe, \n")
+        dialog._hotkey_edits["idiomatic"].setText("Alt+7")
+        dialog._ocr_shortcut.setText("Ctrl+Alt+9")
+        choose(dialog._output_language, "ja")
+        choose(dialog._theme_combo, "light")
+        choose(dialog._ui_language_combo, "en")
+        dialog._dictionary_panel.enabled.click()
+        dialog._key_clear_btn.click()
+        assert secrets_store.get_api_key(URL)[0] == "fixture-original"
+        update.assert_not_called()
+        controller.set_autostart_enabled.assert_not_called()
+        dialog._save_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(SettingsDialog, "exec_", edit)
+    ctrl._on_open_settings("general")
+    update.assert_called_once()
+    controller.set_autostart_enabled.assert_called_once_with(True)
+    assert ctrl._config == load_config(ctrl._config_path)[0]
+    assert ctrl._config.ui == UiConfig("en", "auto", "light")
+    assert not ctrl._config.dictionary.offline_enabled
+    assert secrets_store.get_api_key(URL)[0] is None
+    assert theme_events.preference == "light" and i18n.language_events.preference == "en"
+    raw = tomllib.loads(ctrl._config_path.read_text(encoding="utf8"))
+    assert raw["floating_icon"]["blacklist_processes"] == ["app.exe", "game.exe", "test.exe"]
+    assert ctrl._config.floating_icon.blacklist_processes == frozenset({"app.exe", "game.exe", "test.exe"})
+    state = json.loads(ctrl._state_path.read_bytes())
+    assert state["extension"] == 17 and state["alt_only"] and not state["double_click_auto_translate"]
+    assert not state["floating_enabled"] and not ctrl.floating_enabled
+    assert ctrl.alt_only and not ctrl.double_click_auto_translate
+    assert not ctrl._hooks.selection_enabled and not ctrl._hooks.icon_visible
+    ctrl._floating_icon.dismiss.assert_called_once()
+    ctrl._hooks.reload_hotkeys.assert_called_once_with(ctrl._hotkey_map())
+    assert ctrl._hotkey_map()["idiomatic"] == "Alt+7"
+    assert ctrl._hotkey_map()["screenshot_ocr"] == "Ctrl+Alt+9"
+    tray = ctrl._tray
+    assert not tray._floating_action.isChecked() and tray._alt_only_action.isChecked()
+    assert not tray._dbl_translate_action.isChecked() and tray._autostart_action.isChecked()
+    assert tray._hotkey_language == "ja" and tray._ocr_action.text().endswith("Ctrl+Alt+9")
+    assert tray.notify.call_args.args[0] == i18n.tr("hotkey_conflict")
+
+
+@pytest.mark.parametrize("failure", ["toml", "state", "startup", "key", "silent", "after_write", "after_delete"])
+def test_failed_save_restores_every_store_and_preview(ctrl, monkeypatch, failure):
+    original = ctrl._config, ctrl._config_path.read_bytes(), ctrl._state_path.read_bytes()
+    if failure == "toml":
+        monkeypatch.setattr(controller, "update_api_settings_in_config", Mock(side_effect=OSError))
+    if failure == "state":
+        monkeypatch.setattr(controller, "save_state", Mock(return_value=False))
+    if failure == "startup":
+        controller.set_autostart_enabled.side_effect = None
+        controller.set_autostart_enabled.return_value = False
+
+    def fault(*args):
+        if failure == "silent":
+            return
+        if failure == "after_write":
+            secrets_store.set_api_key(*args)
+        elif failure == "after_delete":
+            secrets_store.delete_api_key(*args)
+        raise OSError
+
+    change = Mock(side_effect=fault)
+    monkeypatch.setattr(page_model, "set_api_key", change)
+    monkeypatch.setattr(page_model, "delete_api_key", change)
+
+    def edit(dialog):
+        dialog.show()
+        choose(dialog._theme_combo, "light")
+        choose(dialog._ui_language_combo, "en")
+        dialog._autostart.click()
+        dialog._floating_enabled.click()
+        dialog._model_combo.setCurrentText("new-model")
+        if failure == "after_delete":
+            dialog._key_clear_btn.click()
+        else:
+            dialog._key_edit.setText("fixture-new")
+        dialog._save_btn.click()
+        assert dialog.isVisible() and dialog.result() == dialog.Rejected
+        assert dialog._status_label.property("kind") == "err"
+        assert theme_events.preference == "dark" and i18n.language_events.preference == "zh-CN"
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(SettingsDialog, "exec_", edit)
+    ctrl._on_open_settings()
+    assert original == (ctrl._config, ctrl._config_path.read_bytes(), ctrl._state_path.read_bytes())
+    assert secrets_store.get_api_key(URL)[0] == "fixture-original"
+    if failure in ("toml", "state", "startup"):
+        change.assert_not_called()
+    else:
+        change.assert_called_once()
+        assert controller.set_autostart_enabled.call_args_list == [call(True), call(False)]
+    assert ctrl._state.floating_enabled and not ctrl._tray._autostart_action.isChecked()
+    ctrl._hooks.reload_hotkeys.assert_not_called()
+    ctrl._llm.update_config.assert_not_called()
+
+
+def test_invalid_draft_rolls_back_preview_then_can_retry(ctrl, monkeypatch):
+    update = Mock(wraps=controller.update_api_settings_in_config)
+    monkeypatch.setattr(controller, "update_api_settings_in_config", update)
+
+    def edit(dialog):
+        dialog.show()
+        choose(dialog._theme_combo, "light")
+        choose(dialog._ui_language_combo, "en")
+        dialog._base_url_edit.clear()
+        dialog._save_btn.click()
+        assert dialog.isVisible() and dialog.current_page == "model"
+        assert theme_events.preference == "dark" and i18n.language_events.preference == "zh-CN"
+        dialog._base_url_edit.setText(URL)
+        dialog._key_edit.setText("fixture-new")
+        dialog._hotkey_edits["formal"].setText("Alt+Ctrl+Q")
+        dialog._save_btn.click()
+        assert dialog.current_page == "general" and dialog._hotkey_error.isVisible()
+        update.assert_not_called()
+        dialog._reset_hotkeys.click()
+        dialog._save_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(SettingsDialog, "exec_", edit)
+    ctrl._on_open_settings()
+    update.assert_called_once()
+    assert theme_events.preference == "light" and i18n.language_events.preference == "en"
+    assert secrets_store.get_api_key(URL)[0] == "fixture-new"
+    assert b"fixture-new" not in ctrl._config_path.read_bytes()
+    controller.set_autostart_enabled.assert_not_called()
+
+
+def test_controller_tools_and_reload_discard_draft_once(ctrl, monkeypatch):
+    ctrl._on_export_vocab = Mock()
+    ctrl._on_export_diagnostics = Mock()
+    ctrl._on_reload_config = Mock(wraps=ctrl._on_reload_config)
+    update = Mock()
+    monkeypatch.setattr(controller, "update_api_settings_in_config", update)
+
+    def edit(dialog):
+        dialog.show()
+        dialog._export_vocab_btn.click()
+        dialog._diagnostics_btn.click()
+        dialog._key_clear_btn.click()
+        choose(dialog._theme_combo, "light")
+        ctrl._on_open_settings("general")
+        assert dialog.current_page == "general"
+        shortcut = dialog._hotkey_edits["formal"]
+        shortcut.button.click()
+        ctrl._on_hotkey_main("idiomatic")
+        assert not shortcut.recording and shortcut.text() == HotkeyConfig.idiomatic
+        update_ui_settings_in_config("en", config_path=ctrl._config_path, theme="auto")
+        dialog._reload_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(SettingsDialog, "exec_", edit)
+    ctrl._on_open_settings("about")
+    ctrl._on_export_vocab.assert_called_once_with()
+    ctrl._on_export_diagnostics.assert_called_once_with()
+    ctrl._on_reload_config.assert_called_once_with()
+    update.assert_not_called()
+    assert theme_events.preference == "auto" and i18n.language_events.preference == "en"
+    assert secrets_store.get_api_key(URL)[0] == "fixture-original"
