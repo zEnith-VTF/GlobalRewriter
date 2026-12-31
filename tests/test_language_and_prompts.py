@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 
 from global_rewriter.i18n import Message, tr
-from global_rewriter.config import PromptsConfig, _render_fallback_toml, load_config, load_state, save_state
+from global_rewriter.config import (
+    DEFAULT_TARGET_LANGUAGES, PromptsConfig, _render_fallback_toml, load_config, load_state, save_state,
+)
 from global_rewriter.controller import resolve_hotkey_mode
 from global_rewriter.language import (
     AUTO_TARGET_OPTION,
@@ -72,6 +74,19 @@ def test_translate_prompt_substitution() -> None:
     assert tgt == "en"
     assert "English" in sys_prompt
     assert "{target_lang}" not in sys_prompt
+
+
+@pytest.mark.parametrize("code,native,english,chinese", [
+    ("pt", "Português", "Portuguese", "葡萄牙语"),
+    ("it", "Italiano", "Italian", "意大利语"),
+    ("ru", "Русский", "Russian", "俄语"),
+])
+def test_language_presets_route_by_code_and_name(code, native, english, chinese):
+    for name in (code, native, english, chinese):
+        prompt, source, target = build_translate_prompt("测试", name, PromptsConfig())
+        assert (source, target) == ("zh", code)
+        assert english in prompt
+    assert write_language_options((code, native, english, chinese)) == ("same", "en", "zh-CN", code)
 
 
 def test_single_english_word_lookup_routing() -> None:
@@ -166,6 +181,7 @@ def test_same_language_never_forces_translation(text, tone, marker):
 @pytest.mark.parametrize("language,target", [
     ("zh-CN", "Simplified Chinese"), ("zh-TW", "Traditional Chinese"), ("ja", "Japanese"),
     ("ko", "Korean"), ("fr", "French"), ("de", "German"), ("es", "Spanish"),
+    ("pt", "Portuguese"), ("it", "Italian"), ("ru", "Russian"),
     ("Latin (classical)", "Latin (classical)"),
 ])
 def test_write_target_language_and_tone(language, target, tone, marker):
@@ -212,6 +228,7 @@ def test_write_language_options_and_template_defaults():
     )
     for source in (Path("config.example.toml").read_text(encoding="utf8"), _render_fallback_toml()):
         data = tomllib.loads(source)
+        assert data["translation"]["target_languages"] == list(DEFAULT_TARGET_LANGUAGES)
         assert data["hotkeys"]["output_language"] == "en" and data["schema_version"] == 2
         assert data["prompts"]["write_same_language"] == PromptsConfig.write_same_language
         assert data["prompts"]["write_target"] == PromptsConfig.write_target
