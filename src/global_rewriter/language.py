@@ -7,12 +7,12 @@ import re
 from global_rewriter.i18n import STRINGS, tr
 
 AUTO_TARGET_OPTION = "auto"
-TARGET_IDS = ("auto", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es")
+TARGET_IDS = ("auto", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es", "pt", "it", "ru")
 # Normalize only built-in names, leaving user-defined translation targets intact.
 _ALIASES = {
     "自动检测": "auto", "Auto": "auto", "自动": "auto", "中文": "zh-CN",
     "繁體中文": "zh-TW", "日本語": "ja", "한국어": "ko", "Français": "fr",
-    "Deutsch": "de", "Español": "es",
+    "Deutsch": "de", "Español": "es", "Português": "pt", "Italiano": "it", "Русский": "ru",
 }
 for _table in STRINGS.values():
     _ALIASES.update({_table[code]: code for code in TARGET_IDS})

@@ -324,7 +324,7 @@ def test_write_toolbar_fits_default_width_with_all_languages(app, language):
         assert combo.accessibleName() == combo.toolTip() == i18n.tr("output_language")
         assert combo.isVisible() and not popup._target_lang_combo.isVisible()
         assert [combo.itemData(i) for i in range(combo.count())] == [
-            "same", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es", "Latin (classical)",
+            "same", "en", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es", "pt", "it", "ru", "Latin (classical)",
         ]
         for i in range(combo.count()):
             combo.setCurrentIndex(i)
@@ -340,6 +340,13 @@ def test_write_toolbar_fits_default_width_with_all_languages(app, language):
                 assert popup.height() <= 320
         popup.set_active_tab("translate")
         assert not combo.isVisible() and popup._context_badge.isVisible()
+        target = popup._target_lang_combo
+        for code in ("pt", "it", "ru"):
+            target.setCurrentIndex(target.findData(code))
+            settle(app)
+            assert target.isVisible() and target.currentData() == code
+            assert target.currentText() == combo.itemText(combo.findData(code)) == i18n.tr(code)
+            check_widths(popup)
     finally:
         popup.close()
 
